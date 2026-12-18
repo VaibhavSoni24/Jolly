@@ -1,0 +1,10 @@
+{
+  "name": "Jolly",
+  "short_name": "Jolly",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0B0D0C",
+  "theme_color": "#A3E635",
+  "description": "Open-source hands-free voice music player with 3D Jolly orb.",
+  "orientation": "portrait-primary"
+}
