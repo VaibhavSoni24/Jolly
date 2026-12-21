@@ -24,6 +24,7 @@ key.properties
 rust/target/
 rust/**/target/
 **/*.rs.bk
+android/app/src/main/jniLibs/
 
 # IDE
 .idea/

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' as frb;
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -249,7 +250,7 @@ class JollyController extends ChangeNotifier {
     final id = await rust_api.createPlaylist(
       name: name,
       coverPath: coverPath,
-      trackIds: Int64List.fromList(trackIds),
+      trackIds: frb.Int64List.fromList(trackIds),
       createdAt: nowTs,
     );
     await refreshAll();
@@ -266,7 +267,7 @@ class JollyController extends ChangeNotifier {
       playlistId: playlistId,
       name: name,
       coverPath: coverPath,
-      trackIds: Int64List.fromList(trackIds),
+      trackIds: frb.Int64List.fromList(trackIds),
     );
     await refreshAll();
   }
