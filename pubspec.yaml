@@ -1,0 +1,40 @@
+name: jolly
+description: Offline-first local music player with 3D Jolly companion and voice control.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  flutter_rust_bridge: ^2.11.1
+  freezed_annotation: ^2.4.4
+  just_audio: ^0.9.46
+  audio_service: ^0.18.17
+  audio_session: ^0.1.25
+  palette_generator: ^0.3.3+7
+  image_picker: ^1.1.2
+  permission_handler: ^11.4.0
+  path_provider: ^2.1.5
+  path: ^1.9.1
+  youtube_explode_dart: ^2.3.10
+  http: ^1.3.0
+  flutter_tts: ^4.2.3
+  share_handler: ^0.0.21
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  ffigen: ^13.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - logo.jpg
+    - assets/models/
+  shaders:
+    - shaders/jolly_orb.frag

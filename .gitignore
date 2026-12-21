@@ -1,0 +1,39 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+*.iml
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Android / Gradle
+android/.gradle/
+android/app/build/
+android/captures/
+android/local.properties
+*.apk
+*.aab
+*.ap_
+*.jks
+*.keystore
+key.properties
+
+# Rust / Cargo
+rust/target/
+rust/**/target/
+**/*.rs.bk
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Temporary downloads & large transient artifacts
+*.tmp
+*.part
+tmp/
