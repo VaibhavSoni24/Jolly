@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' as frb;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -82,8 +81,6 @@ class JollyController extends ChangeNotifier {
   }
 
   Future<void> _initBackgroundServices(String docsPath) async {
-    unawaited(_prepareWhisperModel(docsPath));
-
     _nativeSub = NativeBridge.eventStream.listen(_handleNativeEvent);
 
     final granted = await NativeBridge.requestRequiredPermissions();
@@ -95,29 +92,6 @@ class JollyController extends ChangeNotifier {
     final shared = await NativeBridge.consumeInitialShare();
     if (shared != null && shared.trim().isNotEmpty) {
       await handleSharedOrPastedUrl(shared.trim());
-    } else if (!await NativeBridge.isWakeWordCalibrated()) {
-      // Prompt "Hey Jolly" calibration right away on initial launch if not done yet
-      Future<void>.delayed(const Duration(milliseconds: 650), () {
-        if (!isChatOpen) {
-          onRequestOpenChat?.call();
-          calibrateHeyJolly();
-        }
-      });
-    }
-  }
-
-  Future<void> _prepareWhisperModel(String docsPath) async {
-    const modelName = 'ggml-base.en-q5_1.bin';
-    final dest = File(p.join(docsPath, 'models', modelName));
-    if (!await dest.exists()) {
-      try {
-        final data = await rootBundle.load('assets/models/$modelName');
-        await dest.parent.create(recursive: true);
-        await dest.writeAsBytes(data.buffer.asUint8List());
-      } catch (_) {}
-    }
-    if (await dest.exists()) {
-      await rust_api.configureWhisperModel(modelPath: dest.path);
     }
   }
 
@@ -128,30 +102,19 @@ class JollyController extends ChangeNotifier {
         final lvl = (event['level'] as num?)?.toDouble() ?? 0.0;
         audioLevelNotifier.value = lvl;
         break;
-      case 'wakeWord':
-        jollyState = JollyState.listening;
-        notifyListeners();
+      case 'speechResult':
+        final text = (event['text'] as String?)?.trim() ?? '';
+        if (text.isEmpty) {
+          await _reply("Didn't quite get that, please try again.");
+        } else {
+          await submitCommand(text, fromVoice: true);
+        }
         break;
       case 'noSpeech':
         await _reply(
           "Didn't quite get that, please try again.",
           isError: false,
         );
-        break;
-      case 'enrollResult':
-        final ok = event['success'] as bool? ?? false;
-        if (ok) {
-          await _reply('Got it! I learned your "Hey Jolly" voice.');
-        } else {
-          await _reply('I did not hear "Hey Jolly" clearly. Tap the wave icon to try again.', isError: true);
-        }
-        break;
-      case 'commandPcm':
-        final raw = event['samples'] as List<dynamic>?;
-        if (raw != null && raw.isNotEmpty) {
-          final samples = raw.map((e) => (e as num).toDouble()).toList();
-          await _processVoicePcm(samples);
-        }
         break;
       case 'sharedUrl':
         final url = event['url'] as String?;
@@ -162,25 +125,6 @@ class JollyController extends ChangeNotifier {
       case 'taskRemoved':
         await audioHandler.stop();
         break;
-    }
-  }
-
-  Future<void> _processVoicePcm(List<double> samples) async {
-    jollyState = JollyState.thinking;
-    notifyListeners();
-    try {
-      final f32 = Float32List.fromList(samples);
-      final transcript = await rust_api.transcribeAudioPcm(samples: f32);
-      final cleaned = transcript.trim();
-      if (cleaned.isEmpty ||
-          cleaned == '[BLANK_AUDIO]' ||
-          cleaned.startsWith('(') && cleaned.endsWith(')')) {
-        await _reply("Didn't quite get that, please try again.");
-        return;
-      }
-      await submitCommand(cleaned, fromVoice: true);
-    } catch (_) {
-      await _reply("Didn't quite get that, please try again.", isError: true);
     }
   }
 
@@ -357,19 +301,6 @@ class JollyController extends ChangeNotifier {
     jollyState = JollyState.listening;
     notifyListeners();
     await NativeBridge.captureCommand();
-  }
-
-  Future<void> calibrateHeyJolly() async {
-    if (jollyState == JollyState.listening) return;
-    jollyState = JollyState.listening;
-    chatMessages.add(
-      const ChatMessage(
-        text: 'Say "Hey Jolly" now to calibrate...',
-        isUser: false,
-      ),
-    );
-    notifyListeners();
-    await NativeBridge.enrollWakeWord();
   }
 
   Future<void> handleSharedOrPastedUrl(String url) async {

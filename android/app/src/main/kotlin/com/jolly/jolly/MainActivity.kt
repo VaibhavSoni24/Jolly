@@ -18,34 +18,13 @@ class MainActivity : AudioServiceActivity() {
 
     private var eventSink: EventChannel.EventSink? = null
     private var pendingShareText: String? = null
+    private var speechService: SystemSpeechService? = null
 
     private val serviceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val sink = eventSink ?: return
-            when (intent?.action) {
-                JollyForegroundService.BROADCAST_WAKE_WORD -> {
-                    sink.success(mapOf("type" to "wakeWord"))
-                }
-                JollyForegroundService.BROADCAST_AUDIO_LEVEL -> {
-                    val lvl = intent.getFloatExtra(JollyForegroundService.EXTRA_LEVEL, 0f)
-                    sink.success(mapOf("type" to "audioLevel", "level" to lvl.toDouble()))
-                }
-                JollyForegroundService.BROADCAST_COMMAND_PCM -> {
-                    val pcm = intent.getFloatArrayExtra(JollyForegroundService.EXTRA_PCM)
-                    if (pcm != null) {
-                        sink.success(mapOf("type" to "commandPcm", "samples" to pcm.map { it.toDouble() }))
-                    }
-                }
-                JollyForegroundService.BROADCAST_NO_SPEECH -> {
-                    sink.success(mapOf("type" to "noSpeech"))
-                }
-                JollyForegroundService.BROADCAST_ENROLL_RESULT -> {
-                    val ok = intent.getBooleanExtra(JollyForegroundService.EXTRA_SUCCESS, false)
-                    sink.success(mapOf("type" to "enrollResult", "success" to ok))
-                }
-                JollyForegroundService.BROADCAST_TASK_REMOVED -> {
-                    sink.success(mapOf("type" to "taskRemoved"))
-                }
+            if (intent?.action == JollyForegroundService.BROADCAST_TASK_REMOVED) {
+                sink.success(mapOf("type" to "taskRemoved"))
             }
         }
     }
@@ -53,20 +32,32 @@ class MainActivity : AudioServiceActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         extractShareIntent(intent)
-        val filter = IntentFilter().apply {
-            addAction(JollyForegroundService.BROADCAST_WAKE_WORD)
-            addAction(JollyForegroundService.BROADCAST_AUDIO_LEVEL)
-            addAction(JollyForegroundService.BROADCAST_COMMAND_PCM)
-            addAction(JollyForegroundService.BROADCAST_NO_SPEECH)
-            addAction(JollyForegroundService.BROADCAST_ENROLL_RESULT)
-            addAction(JollyForegroundService.BROADCAST_TASK_REMOVED)
-        }
+        val filter = IntentFilter(JollyForegroundService.BROADCAST_TASK_REMOVED)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(serviceReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             @Suppress("DEPRECATION")
             registerReceiver(serviceReceiver, filter)
         }
+
+        speechService = SystemSpeechService(
+            context = this,
+            onResult = { text ->
+                runOnUiThread {
+                    eventSink?.success(mapOf("type" to "speechResult", "text" to text))
+                }
+            },
+            onNoSpeech = {
+                runOnUiThread {
+                    eventSink?.success(mapOf("type" to "noSpeech"))
+                }
+            },
+            onAudioLevel = { level ->
+                runOnUiThread {
+                    eventSink?.success(mapOf("type" to "audioLevel", "level" to level))
+                }
+            }
+        )
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -127,34 +118,10 @@ class MainActivity : AudioServiceActivity() {
                         result.success(true)
                     }
                     "captureCommand" -> {
-                        val i = Intent(this, JollyForegroundService::class.java).apply {
-                            action = JollyForegroundService.ACTION_CAPTURE_COMMAND
+                        runOnUiThread {
+                            speechService?.startListening()
                         }
-                        startService(i)
                         result.success(true)
-                    }
-                    "enrollWakeWord" -> {
-                        val i = Intent(this, JollyForegroundService::class.java).apply {
-                            action = JollyForegroundService.ACTION_ENROLL_WAKE
-                        }
-                        startService(i)
-                        result.success(true)
-                    }
-                    "isWakeWordCalibrated" -> {
-                        result.success(OpenWakeWordEngine.isEnrolled(applicationContext))
-                    }
-                    "downloadYoutubeAudio" -> {
-                        val url = call.argument<String>("url") ?: ""
-                        val outputDir = call.argument<String>("outputDir") ?: ""
-                        val safeTitle = call.argument<String>("safeTitle") ?: "jolly_track"
-                        Thread {
-                            try {
-                                val res = YoutubeDlBridge.downloadAudio(applicationContext, url, outputDir, safeTitle)
-                                runOnUiThread { result.success(res) }
-                            } catch (e: Exception) {
-                                runOnUiThread { result.error("YT_DL_ERROR", e.message ?: "Download failed", null) }
-                            }
-                        }.start()
                     }
                     "scanMediaStore" -> {
                         Thread {
@@ -172,6 +139,19 @@ class MainActivity : AudioServiceActivity() {
                             }
                         }
                     }
+                    "downloadYoutubeAudio" -> {
+                        val url = call.argument<String>("url") ?: ""
+                        val outputDir = call.argument<String>("outputDir") ?: ""
+                        val safeTitle = call.argument<String>("safeTitle") ?: "jolly_track"
+                        Thread {
+                            try {
+                                val res = YoutubeDlBridge.downloadAudio(applicationContext, url, outputDir, safeTitle)
+                                runOnUiThread { result.success(res) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("YT_DL_ERROR", e.message ?: "Download failed", null) }
+                            }
+                        }.start()
+                    }
                     "consumeInitialShare" -> {
                         val url = pendingShareText
                         pendingShareText = null
@@ -183,6 +163,7 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun onDestroy() {
+        speechService?.cleanup()
         try { unregisterReceiver(serviceReceiver) } catch (_: Exception) {}
         super.onDestroy()
     }

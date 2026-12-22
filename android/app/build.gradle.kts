@@ -63,7 +63,6 @@ kotlin {
 }
 
 dependencies {
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
 }
@@ -129,7 +128,7 @@ val buildRustJollyCore by tasks.registering {
             )
             val wrapperPath = wrapperFile.absolutePath.replace("\\", "/")
 
-            val pb = ProcessBuilder("cargo", "build", "--release", "--features", "whisper", "--target", t.rustTarget)
+            val pb = ProcessBuilder("cargo", "build", "--release", "--target", t.rustTarget)
             pb.directory(rustDir)
             pb.inheritIO()
             val env = pb.environment()
