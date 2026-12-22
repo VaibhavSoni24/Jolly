@@ -5,3 +5,7 @@
 # Keep Jolly native/audio service classes
 -keep class com.jolly.jolly.** { *; }
 -keep class com.ryanheise.audioservice.** { *; }
+
+# Keep youtubedl-android (yt-dlp + ffmpeg)
+-keep class com.yausername.** { *; }
+-dontwarn com.yausername.**

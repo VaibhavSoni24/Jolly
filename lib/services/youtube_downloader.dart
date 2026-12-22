@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
+import 'package:jolly/services/native_bridge.dart';
 
 class MusicFirewallResult {
   const MusicFirewallResult({
@@ -383,45 +384,18 @@ class YouTubeDownloaderService {
     String? downloadedPath;
     String downloadedExt = '.m4a';
 
-    // 1) Try Piped API direct audio streams first (fast, no PO-token / 403)
-    for (final base in _pipedBases) {
-      try {
-        final resp = await http
-            .get(Uri.parse('$base/streams/${candidate.videoId}'))
-            .timeout(const Duration(seconds: 8));
-        if (resp.statusCode != 200) continue;
-        final data = jsonDecode(resp.body) as Map<String, dynamic>;
-        final streams = (data['audioStreams'] as List<dynamic>? ?? [])
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .where((s) => (s['url'] as String? ?? '').isNotEmpty)
-            .toList()
-          ..sort((a, b) =>
-              ((b['bitrate'] as num?) ?? 0).compareTo((a['bitrate'] as num?) ?? 0));
-
-        if (streams.isEmpty) continue;
-        final chosen = streams.firstWhere(
-          (s) =>
-              (s['mimeType'] as String? ?? '').contains('mp4') ||
-              (s['format'] as String? ?? '').toLowerCase() == 'm4a',
-          orElse: () => streams.firstWhere(
-            (s) => (s['format'] as String? ?? '').toLowerCase() == 'mp3',
-            orElse: () => streams.first,
-          ),
-        );
-
-        final fmt = (chosen['format'] as String? ?? '').toLowerCase();
-        final mime = (chosen['mimeType'] as String? ?? '').toLowerCase();
-        downloadedExt = (fmt == 'mp3' || mime.contains('mpeg')) ? '.mp3' : '.m4a';
-        final outPath = p.join(musicDir.path, '$safeName$downloadedExt');
-        final ok = await _streamUrlToFile(chosen['url'] as String, outPath);
-        if (ok) {
-          downloadedPath = outPath;
-          break;
-        }
-      } catch (_) {}
+    // 1) Primary on Android: native yt-dlp (youtubedl-android) with FFmpeg + embedded cover art
+    if (Platform.isAndroid) {
+      final dl = await NativeBridge.downloadYoutubeAudio(
+        url: candidate.url,
+        outputDir: musicDir.path,
+        safeTitle: safeName,
+      );
+      downloadedPath = dl['filePath'] as String?;
+      downloadedExt = dl['format'] as String? ?? '.m4a';
     }
 
-    // 2) Fallback to YoutubeExplode clients
+    // 2) Fallback (non-Android or if native yt-dlp wasn't used)
     if (downloadedPath == null) {
       final manifest = await _yt.videos.streamsClient.getManifest(
         candidate.videoId,
@@ -488,26 +462,6 @@ class YouTubeDownloaderService {
       durationMs: candidate.durationMs,
       sizeBytes: sizeBytes,
     );
-  }
-
-  Future<bool> _streamUrlToFile(String url, String outPath) async {
-    final client = http.Client();
-    try {
-      final req = http.Request('GET', Uri.parse(url));
-      req.headers['User-Agent'] = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36';
-      final resp = await client.send(req).timeout(const Duration(seconds: 20));
-      if (resp.statusCode < 200 || resp.statusCode >= 300) return false;
-      final file = File(outPath);
-      final sink = file.openWrite();
-      await resp.stream.pipe(sink);
-      await sink.flush();
-      await sink.close();
-      return await file.length() > 8192;
-    } catch (_) {
-      return false;
-    } finally {
-      client.close();
-    }
   }
 
   Future<Directory> _resolveJollyMusicDir() async {

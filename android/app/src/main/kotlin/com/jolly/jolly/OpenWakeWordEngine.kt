@@ -83,6 +83,16 @@ class OpenWakeWordEngine(private val context: Context) {
      * Enrolls a ~1.5-2.5s PCM recording of the user saying "Hey Jolly"
      * using openWakeWord's melspectrogram + embedding_model ONNX pipeline.
      */
+    companion object {
+        fun isEnrolled(context: Context): Boolean {
+            val modelsDir = File(context.filesDir, "models")
+            val customOnnx = File(modelsDir, "hey_jolly.onnx")
+            val embedBin = File(modelsDir, "hey_jolly_embed.bin")
+            return (customOnnx.exists() && customOnnx.length() > 0) ||
+                (embedBin.exists() && embedBin.length() >= 16 * 96 * 4)
+        }
+    }
+
     fun enrollHeyJolly(samples: FloatArray): Boolean {
         if (!ready) return false
         val tempMel = ArrayList<FloatArray>()
@@ -98,7 +108,10 @@ class OpenWakeWordEngine(private val context: Context) {
             }
             offset += chunk
         }
-        if (tempEmb.size < 16) return false
+        if (tempEmb.isEmpty()) return false
+        while (tempEmb.size < 16) {
+            tempEmb.add(tempEmb.last())
+        }
 
         val flat = FloatArray(16 * 96)
         for (i in 0 until 16) {

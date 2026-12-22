@@ -236,14 +236,14 @@ class JollyForegroundService : Service() {
 
                 if (enrollingWake.get()) {
                     for (i in 0 until read) commandBuffer.add(floatBuf[i])
-                    if (rms >= 0.018f) speechFrames++
-                    if (commandBuffer.size >= sampleRate * 2.4) {
+                    if (rms >= 0.010f) speechFrames++
+                    if (commandBuffer.size >= sampleRate * 3.0) {
                         val pcmOut = commandBuffer.toFloatArray()
                         commandBuffer.clear()
                         enrollingWake.set(false)
                         wasCapturing = false
                         abandonDucking()
-                        val ok = speechFrames >= 2 && engine.enrollHeyJolly(pcmOut)
+                        val ok = speechFrames >= 1 && engine.enrollHeyJolly(pcmOut)
                         sendBroadcast(Intent(BROADCAST_ENROLL_RESULT).apply {
                             setPackage(packageName)
                             putExtra(EXTRA_SUCCESS, ok)

@@ -128,22 +128,22 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
 
   void _scheduleRandomMood() {
     _moodTimer?.cancel();
-    final delaySec = 6 + _rng.nextInt(6);
+    final delaySec = 3 + _rng.nextInt(4);
     _moodTimer = Timer(Duration(seconds: delaySec), () {
       if (!mounted) return;
       if (widget.state == JollyState.idle) {
-        // Weighted random: sleeping is rare (~10%), other cute behaviors more frequent
+        // Weighted random: sleeping is rare (~8%), lively cute behaviors more frequent
         final roll = _rng.nextInt(100);
         final _JollyIdleMood next;
-        if (roll < 10) {
+        if (roll < 8) {
           next = _JollyIdleMood.sleeping;
         } else if (roll < 28) {
           next = _JollyIdleMood.lookingLeft;
-        } else if (roll < 42) {
+        } else if (roll < 44) {
           next = _JollyIdleMood.lookingRight;
-        } else if (roll < 62) {
+        } else if (roll < 64) {
           next = _JollyIdleMood.lookingAtUser;
-        } else if (roll < 78) {
+        } else if (roll < 86) {
           next = _JollyIdleMood.happyWiggle;
         } else {
           next = _JollyIdleMood.normal;

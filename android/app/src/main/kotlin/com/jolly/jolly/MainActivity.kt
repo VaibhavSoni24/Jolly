@@ -140,6 +140,22 @@ class MainActivity : AudioServiceActivity() {
                         startService(i)
                         result.success(true)
                     }
+                    "isWakeWordCalibrated" -> {
+                        result.success(OpenWakeWordEngine.isEnrolled(applicationContext))
+                    }
+                    "downloadYoutubeAudio" -> {
+                        val url = call.argument<String>("url") ?: ""
+                        val outputDir = call.argument<String>("outputDir") ?: ""
+                        val safeTitle = call.argument<String>("safeTitle") ?: "jolly_track"
+                        Thread {
+                            try {
+                                val res = YoutubeDlBridge.downloadAudio(applicationContext, url, outputDir, safeTitle)
+                                runOnUiThread { result.success(res) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("YT_DL_ERROR", e.message ?: "Download failed", null) }
+                            }
+                        }.start()
+                    }
                     "scanMediaStore" -> {
                         Thread {
                             val items = MediaStoreScanner.scanDeviceAudio(applicationContext)

@@ -53,6 +53,31 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  static Future<bool> isWakeWordCalibrated() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      return await _method.invokeMethod<bool>('isWakeWordCalibrated') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<Map<String, dynamic>> downloadYoutubeAudio({
+    required String url,
+    required String outputDir,
+    required String safeTitle,
+  }) async {
+    final res = await _method.invokeMethod<Map<dynamic, dynamic>>(
+      'downloadYoutubeAudio',
+      {
+        'url': url,
+        'outputDir': outputDir,
+        'safeTitle': safeTitle,
+      },
+    );
+    return Map<String, dynamic>.from(res ?? {});
+  }
+
   static Future<String?> consumeInitialShare() async {
     if (!Platform.isAndroid) return null;
     try {

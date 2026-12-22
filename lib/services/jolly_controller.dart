@@ -95,6 +95,14 @@ class JollyController extends ChangeNotifier {
     final shared = await NativeBridge.consumeInitialShare();
     if (shared != null && shared.trim().isNotEmpty) {
       await handleSharedOrPastedUrl(shared.trim());
+    } else if (!await NativeBridge.isWakeWordCalibrated()) {
+      // Prompt "Hey Jolly" calibration right away on initial launch if not done yet
+      Future<void>.delayed(const Duration(milliseconds: 650), () {
+        if (!isChatOpen) {
+          onRequestOpenChat?.call();
+          calibrateHeyJolly();
+        }
+      });
     }
   }
 
