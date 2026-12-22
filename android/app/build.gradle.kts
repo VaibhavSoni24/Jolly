@@ -22,6 +22,21 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        val reqPlats = (project.findProperty("target-platform") as? String)?.split(",")?.toSet()
+        if (reqPlats != null && reqPlats.isNotEmpty()) {
+            val abiMap = mapOf(
+                "android-arm64" to "arm64-v8a",
+                "android-arm" to "armeabi-v7a",
+                "android-x64" to "x86_64"
+            )
+            val abis = reqPlats.mapNotNull { abiMap[it] }
+            if (abis.isNotEmpty()) {
+                ndk {
+                    abiFilters += abis
+                }
+            }
+        }
     }
 
     buildTypes {

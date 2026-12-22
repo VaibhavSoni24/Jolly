@@ -27,6 +27,7 @@ class OpenWakeWordEngine(private val context: Context) {
     private val melBuffer = ArrayList<FloatArray>()
     private val embBuffer = ArrayList<FloatArray>()
     private var enrolledTemplate: FloatArray? = null
+    private var consecutiveHits = 0
     private var lastTriggerMs = 0L
     private var ready = false
 
@@ -95,12 +96,33 @@ class OpenWakeWordEngine(private val context: Context) {
 
     fun enrollHeyJolly(samples: FloatArray): Boolean {
         if (!ready) return false
+        val chunk = 1280
+        // Trim leading and trailing silence so we only enroll active speech
+        var firstSpeech = -1
+        var lastSpeech = -1
+        var idx = 0
+        while (idx + chunk <= samples.size) {
+            var sumSq = 0.0
+            for (i in idx until idx + chunk) sumSq += samples[i] * samples[i]
+            val rms = sqrt(sumSq / chunk).toFloat()
+            if (rms >= 0.022f) {
+                if (firstSpeech == -1) firstSpeech = idx
+                lastSpeech = idx + chunk
+            }
+            idx += chunk
+        }
+        if (firstSpeech == -1 || lastSpeech <= firstSpeech) return false
+
+        val pad = chunk * 2
+        val start = maxOf(0, firstSpeech - pad)
+        val end = minOf(samples.size, lastSpeech + pad)
+        val trimmed = samples.copyOfRange(start, end)
+
         val tempMel = ArrayList<FloatArray>()
         val tempEmb = ArrayList<FloatArray>()
-        val chunk = 1280
         var offset = 0
-        while (offset + chunk <= samples.size) {
-            val slice = samples.copyOfRange(offset, offset + chunk)
+        while (offset + chunk <= trimmed.size) {
+            val slice = trimmed.copyOfRange(offset, offset + chunk)
             val emb = computeEmbeddingStep(slice, tempMel)
             if (emb != null) {
                 tempEmb.add(emb)
@@ -108,9 +130,10 @@ class OpenWakeWordEngine(private val context: Context) {
             }
             offset += chunk
         }
-        if (tempEmb.isEmpty()) return false
+        if (tempEmb.size < 6) return false
+        val baseLen = tempEmb.size
         while (tempEmb.size < 16) {
-            tempEmb.add(tempEmb.last())
+            tempEmb.add(tempEmb[tempEmb.size % baseLen])
         }
 
         val flat = FloatArray(16 * 96)
@@ -192,7 +215,7 @@ class OpenWakeWordEngine(private val context: Context) {
      * Processes a 1280-sample (80ms @ 16kHz) float PCM chunk.
      * Returns true if "Hey Jolly" wake word is detected.
      */
-    fun processChunk(samples: FloatArray): Boolean {
+    fun processChunk(samples: FloatArray, chunkRms: Float): Boolean {
         if (!ready) return false
         if (wakeSession == null && enrolledTemplate == null) return false
 
@@ -207,7 +230,7 @@ class OpenWakeWordEngine(private val context: Context) {
                 System.arraycopy(embBuffer[i], 0, wakeInputFlat, i * 96, 96)
             }
 
-            var triggered = false
+            var matched = false
             val wSess = wakeSession
             if (wSess != null) {
                 val wakeTensor = OnnxTensor.createTensor(
@@ -219,26 +242,32 @@ class OpenWakeWordEngine(private val context: Context) {
                 wakeTensor.close()
                 val scoreArr = extractFlatFloats(wakeRes[0].value)
                 wakeRes.close()
-                if (scoreArr.isNotEmpty() && scoreArr[0] > 0.50f) {
-                    triggered = true
+                if (scoreArr.isNotEmpty() && scoreArr[0] > 0.55f) {
+                    matched = true
                 }
             }
 
             val tmpl = enrolledTemplate
-            if (!triggered && tmpl != null) {
+            if (!matched && tmpl != null && chunkRms >= 0.025f) {
                 normalizeInPlace(wakeInputFlat)
                 var dot = 0.0f
                 for (i in wakeInputFlat.indices) {
                     dot += wakeInputFlat[i] * tmpl[i]
                 }
-                if (dot >= 0.78f) {
-                    triggered = true
+                if (dot >= 0.89f) {
+                    consecutiveHits++
+                    if (consecutiveHits >= 2) matched = true
+                } else {
+                    consecutiveHits = 0
                 }
+            } else if (!matched) {
+                consecutiveHits = 0
             }
 
             val now = System.currentTimeMillis()
-            if (triggered && (now - lastTriggerMs) > 2200L) {
+            if (matched && (now - lastTriggerMs) > 2500L) {
                 lastTriggerMs = now
+                consecutiveHits = 0
                 embBuffer.clear()
                 true
             } else {

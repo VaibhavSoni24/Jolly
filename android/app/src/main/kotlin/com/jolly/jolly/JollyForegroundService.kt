@@ -281,7 +281,7 @@ class JollyForegroundService : Service() {
                             putExtra(EXTRA_PCM, pcmOut)
                         })
                     }
-                } else if (read == chunkSamples && engine.processChunk(floatBuf)) {
+                } else if (read == chunkSamples && engine.processChunk(floatBuf, rms)) {
                     requestDucking()
                     capturingCommand.set(true)
                     wasCapturing = true

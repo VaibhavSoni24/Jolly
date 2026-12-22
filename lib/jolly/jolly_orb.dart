@@ -29,7 +29,6 @@ class _JollyAnimData extends ChangeNotifier {
   ui.FragmentShader? shader;
   double time = 0.0;
   double audioLevel = 0.0;
-  double stateIndex = 0.0;
   double squash = 0.0;
   double blink = 0.0;
   double shake = 0.0;
@@ -37,12 +36,16 @@ class _JollyAnimData extends ChangeNotifier {
   double eyeY = 0.0;
   double sleep = 0.0;
   double tilt = 0.0;
+  double squint = 0.0;
+  double ripple = 0.0;
+  double shimmer = 0.0;
+  double errorTint = 0.0;
 
   void notify() => notifyListeners();
 }
 
-/// Pure-native GLSL 3D Jolly orb with zero-rebuild repainting, 100% transparent bg,
-/// jiggly jelly physics, and cute random idle moods (including rare sleeping Zzz).
+/// Pure-native GLSL 3D Jolly orb with smooth morph transitions between all states,
+/// zero-rebuild repainting, 100% transparent background, and cute idle moods.
 class JollyOrb extends StatefulWidget {
   const JollyOrb({
     super.key,
@@ -76,6 +79,7 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
   double _targetEyeY = 0.0;
   double _targetSleep = 0.0;
   double _targetTilt = 0.0;
+  double _smoothedAudio = 0.0;
   _JollyIdleMood _mood = _JollyIdleMood.normal;
 
   Duration _lastTick = Duration.zero;
@@ -85,7 +89,6 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
   @override
   void initState() {
     super.initState();
-    _anim.stateIndex = widget.state.index.toDouble();
     _anim.audioLevel = widget.audioLevel;
     widget.audioLevelListenable?.addListener(_onAudioLevelChanged);
     _loadShader();
@@ -95,7 +98,7 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
   }
 
   void _onAudioLevelChanged() {
-    _anim.audioLevel =
+    _smoothedAudio =
         (widget.audioLevelListenable?.value ?? widget.audioLevel).clamp(0.0, 1.0);
   }
 
@@ -132,7 +135,6 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
     _moodTimer = Timer(Duration(seconds: delaySec), () {
       if (!mounted) return;
       if (widget.state == JollyState.idle) {
-        // Weighted random: sleeping is rare (~8%), lively cute behaviors more frequent
         final roll = _rng.nextInt(100);
         final _JollyIdleMood next;
         if (roll < 8) {
@@ -200,7 +202,22 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
         : ((elapsed - _lastTick).inMicroseconds / 1000000.0).clamp(0.001, 0.05);
     _lastTick = elapsed;
     _anim.time += dt;
-    _anim.stateIndex = widget.state.index.toDouble();
+
+    // Smoothly morph audioLevel & all state weights (never snap!)
+    final morph = 1.0 - math.exp(-7.0 * dt);
+    _anim.audioLevel += (_smoothedAudio - _anim.audioLevel) * (1.0 - math.exp(-12.0 * dt));
+
+    final targetSquint =
+        (widget.state == JollyState.hi || widget.state == JollyState.error) ? 1.0 : 0.0;
+    final targetRipple =
+        (widget.state == JollyState.listening || widget.state == JollyState.speaking) ? 1.0 : 0.0;
+    final targetShimmer = (widget.state == JollyState.thinking) ? 1.0 : 0.0;
+    final targetError = (widget.state == JollyState.error) ? 1.0 : 0.0;
+
+    _anim.squint += (targetSquint - _anim.squint) * morph;
+    _anim.ripple += (targetRipple - _anim.ripple) * morph;
+    _anim.shimmer += (targetShimmer - _anim.shimmer) * morph;
+    _anim.errorTint += (targetError - _anim.errorTint) * morph;
 
     final breathSpeed = _mood == _JollyIdleMood.sleeping ? 1.2 : 2.3;
     final breathAmp = _mood == _JollyIdleMood.sleeping ? 0.09 : 0.045;
@@ -214,14 +231,12 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
       targetSquash = -_anim.audioLevel * 0.16;
     }
 
-    // Jiggly jelly spring-damper for squash
     const stiffness = 155.0;
     const damping = 9.5;
     final force = (targetSquash - _anim.squash) * stiffness;
     _squashVel = (_squashVel + force * dt) * math.exp(-damping * dt);
     _anim.squash += _squashVel * dt;
 
-    // Jiggly jelly spring-damper for tilt/lean
     final tiltGoal = _mood == _JollyIdleMood.happyWiggle
         ? math.sin(_anim.time * 7.5) * 0.25
         : _targetTilt;
@@ -229,19 +244,19 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
     _tiltVel = (_tiltVel + tiltForce * dt) * math.exp(-8.5 * dt);
     _anim.tilt += _tiltVel * dt;
 
-    final lerpFactor = 1.0 - math.exp(-6.5 * dt);
+    final eyeLerp = 1.0 - math.exp(-6.0 * dt);
     if (widget.state == JollyState.thinking) {
-      _anim.eyeX = math.sin(_anim.time * 2.2) * 0.05;
-      _anim.eyeY = math.cos(_anim.time * 1.5) * 0.025;
-      _anim.sleep = 0.0;
+      _anim.eyeX += (math.sin(_anim.time * 2.2) * 0.05 - _anim.eyeX) * eyeLerp;
+      _anim.eyeY += (math.cos(_anim.time * 1.5) * 0.025 - _anim.eyeY) * eyeLerp;
+      _anim.sleep += (0.0 - _anim.sleep) * eyeLerp;
     } else if (widget.state != JollyState.idle) {
-      _anim.eyeX += (0.0 - _anim.eyeX) * lerpFactor;
-      _anim.eyeY += (0.0 - _anim.eyeY) * lerpFactor;
-      _anim.sleep += (0.0 - _anim.sleep) * lerpFactor;
+      _anim.eyeX += (0.0 - _anim.eyeX) * eyeLerp;
+      _anim.eyeY += (0.0 - _anim.eyeY) * eyeLerp;
+      _anim.sleep += (0.0 - _anim.sleep) * eyeLerp;
     } else {
-      _anim.eyeX += (_targetEyeX - _anim.eyeX) * lerpFactor;
-      _anim.eyeY += (_targetEyeY - _anim.eyeY) * lerpFactor;
-      _anim.sleep += (_targetSleep - _anim.sleep) * lerpFactor;
+      _anim.eyeX += (_targetEyeX - _anim.eyeX) * eyeLerp;
+      _anim.eyeY += (_targetEyeY - _anim.eyeY) * eyeLerp;
+      _anim.sleep += (_targetSleep - _anim.sleep) * eyeLerp;
     }
 
     if (widget.state == JollyState.error) {
@@ -274,7 +289,7 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
     }
     if (oldWidget.audioLevel != widget.audioLevel &&
         widget.audioLevelListenable == null) {
-      _anim.audioLevel = widget.audioLevel.clamp(0.0, 1.0);
+      _smoothedAudio = widget.audioLevel.clamp(0.0, 1.0);
     }
     if (oldWidget.state != widget.state && widget.state == JollyState.hi) {
       _squashVel += 4.0;
@@ -324,14 +339,17 @@ class _JollyOrbPainter extends CustomPainter {
         ..setFloat(1, size.height)
         ..setFloat(2, anim.time)
         ..setFloat(3, anim.audioLevel)
-        ..setFloat(4, anim.stateIndex)
-        ..setFloat(5, anim.squash)
-        ..setFloat(6, anim.blink)
-        ..setFloat(7, anim.shake)
-        ..setFloat(8, anim.eyeX)
-        ..setFloat(9, anim.eyeY)
-        ..setFloat(10, anim.sleep)
-        ..setFloat(11, anim.tilt);
+        ..setFloat(4, anim.squash)
+        ..setFloat(5, anim.blink)
+        ..setFloat(6, anim.shake)
+        ..setFloat(7, anim.eyeX)
+        ..setFloat(8, anim.eyeY)
+        ..setFloat(9, anim.sleep)
+        ..setFloat(10, anim.tilt)
+        ..setFloat(11, anim.squint)
+        ..setFloat(12, anim.ripple)
+        ..setFloat(13, anim.shimmer)
+        ..setFloat(14, anim.errorTint);
       canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
     } else {
       final center = Offset(size.width / 2, size.height / 2);
@@ -356,7 +374,6 @@ class _JollyOrbPainter extends CustomPainter {
       canvas.drawCircle(Offset(center.dx + eyeOffsetX, eyeY), eyeR, eyePaint);
     }
 
-    // Cute floating Zzz bubbles when sleeping
     if (anim.sleep > 0.35) {
       final alpha = ((anim.sleep - 0.35) / 0.65).clamp(0.0, 1.0);
       final labels = ['z', 'z', 'Z'];
