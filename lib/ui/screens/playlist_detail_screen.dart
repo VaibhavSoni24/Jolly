@@ -351,8 +351,38 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                             .removeTrackFromPlaylist(pl.id, t.id);
                                         await _loadTracks();
                                       } else if (val == 'ignore') {
-                                        await widget.controller.ignoreTrack(t);
-                                        await _loadTracks();
+                                        final ok = await showDialog<bool>(
+                                          context: context,
+                                          builder: (ctx) => AlertDialog(
+                                            backgroundColor: JollyColors.surface,
+                                            title: const Text('Not a song?'),
+                                            content: Text(
+                                              'Move "${t.title}" to Ignored? You can restore it anytime.',
+                                              style: const TextStyle(
+                                                  color: JollyColors.textSecondary),
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx, false),
+                                                child: const Text('Cancel'),
+                                              ),
+                                              FilledButton(
+                                                style: FilledButton.styleFrom(
+                                                  backgroundColor: JollyColors.lime,
+                                                  foregroundColor: JollyColors.bg,
+                                                ),
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx, true),
+                                                child: const Text('Move to Ignored'),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        if (ok == true) {
+                                          await widget.controller.ignoreTrack(t);
+                                          await _loadTracks();
+                                        }
                                       } else if (val == 'delete') {
                                         await _showDeleteDialog(t);
                                       }

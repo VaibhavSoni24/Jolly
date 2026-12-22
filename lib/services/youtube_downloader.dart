@@ -303,6 +303,44 @@ class YouTubeDownloaderService {
   }
 
   Future<YouTubeCandidate?> searchMusic(String query) async {
+    // 1) Try Piped music_songs search first
+    for (final base in _pipedBases) {
+      try {
+        final uri = Uri.parse(
+            '$base/search?q=${Uri.encodeQueryComponent(query)}&filter=music_songs');
+        final resp = await http.get(uri).timeout(const Duration(seconds: 6));
+        if (resp.statusCode == 200) {
+          final data = jsonDecode(resp.body) as Map<String, dynamic>;
+          final items = data['items'] as List<dynamic>? ?? [];
+          for (final raw in items.take(8)) {
+            final item = raw as Map<String, dynamic>;
+            final urlPath = item['url'] as String? ?? '';
+            final id = extractVideoId('https://www.youtube.com$urlPath');
+            if (id == null) continue;
+            final title = item['title'] as String? ?? '';
+            final author = item['uploaderName'] as String? ?? 'YouTube Music';
+            final durSec = (item['duration'] as num?)?.toInt() ?? 0;
+            final check = MusicFirewall.evaluate(
+              title: title,
+              author: author,
+              description: '',
+            );
+            if (check.allowed && title.isNotEmpty) {
+              return YouTubeCandidate(
+                videoId: id,
+                title: title,
+                author: author.replaceAll(' - Topic', '').trim(),
+                durationMs: durSec * 1000,
+                thumbnailUrl: 'https://i.ytimg.com/vi/$id/hqdefault.jpg',
+                url: 'https://www.youtube.com/watch?v=$id',
+              );
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 2) Fallback to youtube_explode_dart search
     try {
       final results = await _yt.search.search('$query audio');
       for (final v in results.take(8)) {
@@ -329,51 +367,103 @@ class YouTubeDownloaderService {
     return null;
   }
 
+  static const _pipedBases = [
+    'https://pipedapi.kavin.rocks',
+    'https://api.piped.private.coffee',
+    'https://pipedapi.adminforge.de',
+    'https://pipedapi.drgns.space',
+  ];
+
   Future<DownloadedTrackInfo> downloadAudio(YouTubeCandidate candidate) async {
-    // Use Android VR & iOS clients first so downloads avoid web rate-limiting
-    final manifest = await _yt.videos.streamsClient.getManifest(
-      candidate.videoId,
-      ytClients: [
-        YoutubeApiClient.androidVr,
-        YoutubeApiClient.ios,
-        YoutubeApiClient.tv,
-      ],
-    );
-    final audioStreams = manifest.audioOnly.toList()
-      ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
-
-    if (audioStreams.isEmpty) {
-      throw Exception('No audio stream is available for "${candidate.title}".');
-    }
-
-    final chosen = audioStreams.firstWhere(
-      (s) =>
-          s.container.name.toLowerCase() == 'mp4' ||
-          s.container.name.toLowerCase() == 'm4a',
-      orElse: () => audioStreams.firstWhere(
-        (s) => s.container.name.toLowerCase() == 'mp3',
-        orElse: () => audioStreams.first,
-      ),
-    );
-
-    final ext = switch (chosen.container.name.toLowerCase()) {
-      'mp4' || 'm4a' => '.m4a',
-      'mp3' => '.mp3',
-      _ => '.m4a',
-    };
-
     final musicDir = await _resolveJollyMusicDir();
     final safeName = candidate.title
         .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
         .trim();
-    final filePath = p.join(musicDir.path, '$safeName$ext');
-    final file = File(filePath);
 
-    final stream = _yt.videos.streamsClient.get(chosen);
-    final sink = file.openWrite();
-    await stream.pipe(sink);
-    await sink.flush();
-    await sink.close();
+    String? downloadedPath;
+    String downloadedExt = '.m4a';
+
+    // 1) Try Piped API direct audio streams first (fast, no PO-token / 403)
+    for (final base in _pipedBases) {
+      try {
+        final resp = await http
+            .get(Uri.parse('$base/streams/${candidate.videoId}'))
+            .timeout(const Duration(seconds: 8));
+        if (resp.statusCode != 200) continue;
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final streams = (data['audioStreams'] as List<dynamic>? ?? [])
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .where((s) => (s['url'] as String? ?? '').isNotEmpty)
+            .toList()
+          ..sort((a, b) =>
+              ((b['bitrate'] as num?) ?? 0).compareTo((a['bitrate'] as num?) ?? 0));
+
+        if (streams.isEmpty) continue;
+        final chosen = streams.firstWhere(
+          (s) =>
+              (s['mimeType'] as String? ?? '').contains('mp4') ||
+              (s['format'] as String? ?? '').toLowerCase() == 'm4a',
+          orElse: () => streams.firstWhere(
+            (s) => (s['format'] as String? ?? '').toLowerCase() == 'mp3',
+            orElse: () => streams.first,
+          ),
+        );
+
+        final fmt = (chosen['format'] as String? ?? '').toLowerCase();
+        final mime = (chosen['mimeType'] as String? ?? '').toLowerCase();
+        downloadedExt = (fmt == 'mp3' || mime.contains('mpeg')) ? '.mp3' : '.m4a';
+        final outPath = p.join(musicDir.path, '$safeName$downloadedExt');
+        final ok = await _streamUrlToFile(chosen['url'] as String, outPath);
+        if (ok) {
+          downloadedPath = outPath;
+          break;
+        }
+      } catch (_) {}
+    }
+
+    // 2) Fallback to YoutubeExplode clients
+    if (downloadedPath == null) {
+      final manifest = await _yt.videos.streamsClient.getManifest(
+        candidate.videoId,
+        ytClients: [
+          YoutubeApiClient.androidVr,
+          YoutubeApiClient.ios,
+          YoutubeApiClient.tv,
+        ],
+      );
+      final audioStreams = manifest.audioOnly.toList()
+        ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
+
+      if (audioStreams.isEmpty) {
+        throw Exception('No audio stream is available for "${candidate.title}".');
+      }
+
+      final chosen = audioStreams.firstWhere(
+        (s) =>
+            s.container.name.toLowerCase() == 'mp4' ||
+            s.container.name.toLowerCase() == 'm4a',
+        orElse: () => audioStreams.firstWhere(
+          (s) => s.container.name.toLowerCase() == 'mp3',
+          orElse: () => audioStreams.first,
+        ),
+      );
+
+      downloadedExt = switch (chosen.container.name.toLowerCase()) {
+        'mp4' || 'm4a' => '.m4a',
+        'mp3' => '.mp3',
+        _ => '.m4a',
+      };
+      final outPath = p.join(musicDir.path, '$safeName$downloadedExt');
+      final file = File(outPath);
+      final stream = _yt.videos.streamsClient.get(chosen);
+      final sink = file.openWrite();
+      await stream.pipe(sink);
+      await sink.flush();
+      await sink.close();
+      downloadedPath = outPath;
+    }
+
+    final file = File(downloadedPath);
 
     String? artPath;
     try {
@@ -390,14 +480,34 @@ class YouTubeDownloaderService {
 
     final sizeBytes = await file.length();
     return DownloadedTrackInfo(
-      filePath: filePath,
+      filePath: downloadedPath,
       artPath: artPath,
       title: candidate.title,
       artist: candidate.author.isEmpty ? 'YouTube Music' : candidate.author,
-      format: ext,
+      format: downloadedExt,
       durationMs: candidate.durationMs,
       sizeBytes: sizeBytes,
     );
+  }
+
+  Future<bool> _streamUrlToFile(String url, String outPath) async {
+    final client = http.Client();
+    try {
+      final req = http.Request('GET', Uri.parse(url));
+      req.headers['User-Agent'] = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36';
+      final resp = await client.send(req).timeout(const Duration(seconds: 20));
+      if (resp.statusCode < 200 || resp.statusCode >= 300) return false;
+      final file = File(outPath);
+      final sink = file.openWrite();
+      await resp.stream.pipe(sink);
+      await sink.flush();
+      await sink.close();
+      return await file.length() > 8192;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close();
+    }
   }
 
   Future<Directory> _resolveJollyMusicDir() async {

@@ -12,12 +12,21 @@ class PlaylistsScreen extends StatefulWidget {
   final JollyController controller;
 
   @override
-  State<PlaylistsScreen> createState() => _PlaylistsScreenState();
+  State<PlaylistsScreen> createState() => PlaylistsScreenState();
 }
 
-class _PlaylistsScreenState extends State<PlaylistsScreen> {
+class PlaylistsScreenState extends State<PlaylistsScreen> {
   String _search = '';
   bool _searching = false;
+
+  bool closeSearchIfOpen() {
+    if (!_searching) return false;
+    setState(() {
+      _searching = false;
+      _search = '';
+    });
+    return true;
+  }
 
   void _openCreateModal() {
     showModalBottomSheet(

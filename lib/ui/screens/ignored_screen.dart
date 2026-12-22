@@ -22,9 +22,50 @@ class _IgnoredScreenState extends State<IgnoredScreen> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  Future<void> _confirmRestore(TrackRecord item) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: JollyColors.surface,
+        title: const Text('Restore song?'),
+        content: Text(
+          'Restore "${item.title}" back to Home?',
+          style: const TextStyle(color: JollyColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: JollyColors.lime,
+              foregroundColor: JollyColors.bg,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Restore'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await widget.controller.restoreTrack(item);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
+    return PopScope(
+      canPop: !_searching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _searching) {
+          setState(() {
+            _searching = false;
+            _searchQuery = '';
+          });
+        }
+      },
+      child: ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
         final items = widget.controller.ignoredTracks.where((t) {
@@ -175,7 +216,7 @@ class _IgnoredScreenState extends State<IgnoredScreen> {
                                 ),
                                 const SizedBox(width: 10),
                                 GestureDetector(
-                                  onTap: () => widget.controller.restoreTrack(item),
+                                  onTap: () => _confirmRestore(item),
                                   child: Container(
                                     width: 36,
                                     height: 36,
@@ -200,6 +241,7 @@ class _IgnoredScreenState extends State<IgnoredScreen> {
           ),
         );
       },
+    ),
     );
   }
 }

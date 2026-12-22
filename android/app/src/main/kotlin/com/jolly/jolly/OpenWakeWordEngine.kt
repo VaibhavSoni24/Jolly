@@ -5,13 +5,17 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.util.Log
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.nio.FloatBuffer
-import kotlin.math.min
+import kotlin.math.sqrt
 
 /**
- * Lightweight on-device openWakeWord ONNX Runtime pipeline:
- * 16kHz PCM -> melspectrogram.onnx -> embedding_model.onnx -> hey_jolly.onnx
+ * On-device openWakeWord ONNX Runtime pipeline for "Hey Jolly":
+ * 16kHz PCM -> melspectrogram.onnx -> embedding_model.onnx ->
+ *   1) custom hey_jolly.onnx (if present), OR
+ *   2) enrolled "Hey Jolly" 16x96 speech-embedding cosine matcher (works on any accent).
  */
 class OpenWakeWordEngine(private val context: Context) {
 
@@ -22,6 +26,7 @@ class OpenWakeWordEngine(private val context: Context) {
 
     private val melBuffer = ArrayList<FloatArray>()
     private val embBuffer = ArrayList<FloatArray>()
+    private var enrolledTemplate: FloatArray? = null
     private var lastTriggerMs = 0L
     private var ready = false
 
@@ -33,15 +38,13 @@ class OpenWakeWordEngine(private val context: Context) {
             copyAssetIfNeeded("flutter_assets/assets/models/melspectrogram.onnx", File(modelsDir, "melspectrogram.onnx"))
             copyAssetIfNeeded("flutter_assets/assets/models/embedding_model.onnx", File(modelsDir, "embedding_model.onnx"))
 
-            val wakeFile = File(modelsDir, "hey_jolly.onnx")
-            if (!copyAssetIfNeeded("flutter_assets/assets/models/hey_jolly.onnx", wakeFile)) {
-                copyAssetIfNeeded("flutter_assets/assets/models/hey_jarvis_v0.1.onnx", wakeFile)
-            }
+            val customWakeFile = File(modelsDir, "hey_jolly.onnx")
+            copyAssetIfNeeded("flutter_assets/assets/models/hey_jolly.onnx", customWakeFile)
 
             val melFile = File(modelsDir, "melspectrogram.onnx")
             val embFile = File(modelsDir, "embedding_model.onnx")
-            if (!melFile.exists() || !embFile.exists() || !wakeFile.exists()) {
-                Log.w("OpenWakeWord", "ONNX models not yet present in ${modelsDir.absolutePath}")
+            if (!melFile.exists() || !embFile.exists()) {
+                Log.w("OpenWakeWord", "ONNX feature models not found in ${modelsDir.absolutePath}")
                 ready = false
                 return false
             }
@@ -50,15 +53,67 @@ class OpenWakeWordEngine(private val context: Context) {
             env = ortEnv
             melSession = ortEnv.createSession(melFile.absolutePath, OrtSession.SessionOptions())
             embSession = ortEnv.createSession(embFile.absolutePath, OrtSession.SessionOptions())
-            wakeSession = ortEnv.createSession(wakeFile.absolutePath, OrtSession.SessionOptions())
+            if (customWakeFile.exists() && customWakeFile.length() > 0) {
+                wakeSession = ortEnv.createSession(customWakeFile.absolutePath, OrtSession.SessionOptions())
+            }
+            loadEnrolledTemplate(modelsDir)
             ready = true
-            Log.i("OpenWakeWord", "ONNX openWakeWord pipeline initialized")
+            Log.i("OpenWakeWord", "ONNX openWakeWord initialized (customOnnx=${wakeSession != null}, enrolled=${enrolledTemplate != null})")
             true
         } catch (e: Exception) {
             Log.e("OpenWakeWord", "Failed to initialize ONNX wake word engine", e)
             ready = false
             false
         }
+    }
+
+    private fun loadEnrolledTemplate(modelsDir: File) {
+        val f = File(modelsDir, "hey_jolly_embed.bin")
+        if (!f.exists() || f.length() < 16 * 96 * 4) return
+        try {
+            DataInputStream(f.inputStream().buffered()).use { dis ->
+                val arr = FloatArray(16 * 96)
+                for (i in arr.indices) arr[i] = dis.readFloat()
+                enrolledTemplate = arr
+            }
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Enrolls a ~1.5-2.5s PCM recording of the user saying "Hey Jolly"
+     * using openWakeWord's melspectrogram + embedding_model ONNX pipeline.
+     */
+    fun enrollHeyJolly(samples: FloatArray): Boolean {
+        if (!ready) return false
+        val tempMel = ArrayList<FloatArray>()
+        val tempEmb = ArrayList<FloatArray>()
+        val chunk = 1280
+        var offset = 0
+        while (offset + chunk <= samples.size) {
+            val slice = samples.copyOfRange(offset, offset + chunk)
+            val emb = computeEmbeddingStep(slice, tempMel)
+            if (emb != null) {
+                tempEmb.add(emb)
+                while (tempEmb.size > 16) tempEmb.removeAt(0)
+            }
+            offset += chunk
+        }
+        if (tempEmb.size < 16) return false
+
+        val flat = FloatArray(16 * 96)
+        for (i in 0 until 16) {
+            System.arraycopy(tempEmb[i], 0, flat, i * 96, 96)
+        }
+        normalizeInPlace(flat)
+        enrolledTemplate = flat
+
+        val modelsDir = File(context.filesDir, "models")
+        if (!modelsDir.exists()) modelsDir.mkdirs()
+        DataOutputStream(File(modelsDir, "hey_jolly_embed.bin").outputStream().buffered()).use { dos ->
+            for (v in flat) dos.writeFloat(v)
+        }
+        Log.i("OpenWakeWord", "Enrolled custom Hey Jolly embedding template!")
+        return true
     }
 
     private fun copyAssetIfNeeded(assetPath: String, dest: File): Boolean {
@@ -75,87 +130,101 @@ class OpenWakeWordEngine(private val context: Context) {
         }
     }
 
+    private fun computeEmbeddingStep(samples: FloatArray, melBuf: ArrayList<FloatArray>): FloatArray? {
+        val ortEnv = env ?: return null
+        val mSess = melSession ?: return null
+        val eSess = embSession ?: return null
+
+        val inputTensor = OnnxTensor.createTensor(
+            ortEnv,
+            FloatBuffer.wrap(samples),
+            longArrayOf(1, samples.size.toLong())
+        )
+        val melRes = mSess.run(mapOf(mSess.inputNames.first() to inputTensor))
+        inputTensor.close()
+
+        val melOut = extractFlatFloats(melRes[0].value)
+        melRes.close()
+
+        for (i in melOut.indices) {
+            melOut[i] = melOut[i] / 10.0f + 2.0f
+        }
+
+        val frameWidth = 32
+        val numFrames = melOut.size / frameWidth
+        for (f in 0 until numFrames) {
+            melBuf.add(melOut.copyOfRange(f * frameWidth, (f + 1) * frameWidth))
+        }
+        while (melBuf.size > 76) melBuf.removeAt(0)
+        if (melBuf.size < 76) return null
+
+        val embInputFlat = FloatArray(76 * 32)
+        for (i in 0 until 76) {
+            System.arraycopy(melBuf[i], 0, embInputFlat, i * 32, 32)
+        }
+        val embTensor = OnnxTensor.createTensor(
+            ortEnv,
+            FloatBuffer.wrap(embInputFlat),
+            longArrayOf(1, 76, 32, 1)
+        )
+        val embRes = eSess.run(mapOf(eSess.inputNames.first() to embTensor))
+        embTensor.close()
+
+        val embOut = extractFlatFloats(embRes[0].value)
+        embRes.close()
+        return if (embOut.size >= 96) embOut.copyOfRange(0, 96) else null
+    }
+
     /**
      * Processes a 1280-sample (80ms @ 16kHz) float PCM chunk.
      * Returns true if "Hey Jolly" wake word is detected.
      */
     fun processChunk(samples: FloatArray): Boolean {
-        if (!ready || env == null || melSession == null || embSession == null || wakeSession == null) {
-            return false
-        }
+        if (!ready) return false
+        if (wakeSession == null && enrolledTemplate == null) return false
+
         return try {
-            val ortEnv = env!!
-            val inputTensor = OnnxTensor.createTensor(
-                ortEnv,
-                FloatBuffer.wrap(samples),
-                longArrayOf(1, samples.size.toLong())
-            )
-            val melInputName = melSession!!.inputNames.first()
-            val melRes = melSession!!.run(mapOf(melInputName to inputTensor))
-            inputTensor.close()
-
-            val melOut = extractFlatFloats(melRes[0].value)
-            melRes.close()
-
-            // Transform mel output: x / 10 + 2 (openWakeWord standard normalization)
-            for (i in melOut.indices) {
-                melOut[i] = melOut[i] / 10.0f + 2.0f
-            }
-
-            // Accumulate 32-bin frames into 76-frame window for embedding_model
-            val frameWidth = 32
-            val numFrames = melOut.size / frameWidth
-            for (f in 0 until numFrames) {
-                val slice = melOut.copyOfRange(f * frameWidth, (f + 1) * frameWidth)
-                melBuffer.add(slice)
-            }
-            while (melBuffer.size > 76) {
-                melBuffer.removeAt(0)
-            }
-            if (melBuffer.size < 76) return false
-
-            val embInputFlat = FloatArray(76 * 32)
-            for (i in 0 until 76) {
-                System.arraycopy(melBuffer[i], 0, embInputFlat, i * 32, 32)
-            }
-            val embTensor = OnnxTensor.createTensor(
-                ortEnv,
-                FloatBuffer.wrap(embInputFlat),
-                longArrayOf(1, 76, 32, 1)
-            )
-            val embInputName = embSession!!.inputNames.first()
-            val embRes = embSession!!.run(mapOf(embInputName to embTensor))
-            embTensor.close()
-
-            val embOut = extractFlatFloats(embRes[0].value)
-            embRes.close()
-
-            val embVec = if (embOut.size >= 96) embOut.copyOfRange(0, 96) else return false
+            val embVec = computeEmbeddingStep(samples, melBuffer) ?: return false
             embBuffer.add(embVec)
-            while (embBuffer.size > 16) {
-                embBuffer.removeAt(0)
-            }
+            while (embBuffer.size > 16) embBuffer.removeAt(0)
             if (embBuffer.size < 16) return false
 
             val wakeInputFlat = FloatArray(16 * 96)
             for (i in 0 until 16) {
                 System.arraycopy(embBuffer[i], 0, wakeInputFlat, i * 96, 96)
             }
-            val wakeTensor = OnnxTensor.createTensor(
-                ortEnv,
-                FloatBuffer.wrap(wakeInputFlat),
-                longArrayOf(1, 16, 96)
-            )
-            val wakeInputName = wakeSession!!.inputNames.first()
-            val wakeRes = wakeSession!!.run(mapOf(wakeInputName to wakeTensor))
-            wakeTensor.close()
 
-            val scoreArr = extractFlatFloats(wakeRes[0].value)
-            wakeRes.close()
-            val score = if (scoreArr.isNotEmpty()) scoreArr[0] else 0f
+            var triggered = false
+            val wSess = wakeSession
+            if (wSess != null) {
+                val wakeTensor = OnnxTensor.createTensor(
+                    env!!,
+                    FloatBuffer.wrap(wakeInputFlat),
+                    longArrayOf(1, 16, 96)
+                )
+                val wakeRes = wSess.run(mapOf(wSess.inputNames.first() to wakeTensor))
+                wakeTensor.close()
+                val scoreArr = extractFlatFloats(wakeRes[0].value)
+                wakeRes.close()
+                if (scoreArr.isNotEmpty() && scoreArr[0] > 0.50f) {
+                    triggered = true
+                }
+            }
+
+            val tmpl = enrolledTemplate
+            if (!triggered && tmpl != null) {
+                normalizeInPlace(wakeInputFlat)
+                var dot = 0.0f
+                for (i in wakeInputFlat.indices) {
+                    dot += wakeInputFlat[i] * tmpl[i]
+                }
+                if (dot >= 0.78f) {
+                    triggered = true
+                }
+            }
 
             val now = System.currentTimeMillis()
-            if (score > 0.50f && (now - lastTriggerMs) > 2200L) {
+            if (triggered && (now - lastTriggerMs) > 2200L) {
                 lastTriggerMs = now
                 embBuffer.clear()
                 true
@@ -165,6 +234,15 @@ class OpenWakeWordEngine(private val context: Context) {
         } catch (e: Exception) {
             Log.w("OpenWakeWord", "Inference step error: ${e.message}")
             false
+        }
+    }
+
+    private fun normalizeInPlace(arr: FloatArray) {
+        var sumSq = 0.0
+        for (v in arr) sumSq += v * v
+        val norm = sqrt(sumSq).toFloat()
+        if (norm > 1e-6f) {
+            for (i in arr.indices) arr[i] /= norm
         }
     }
 

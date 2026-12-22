@@ -46,6 +46,13 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  static Future<void> enrollWakeWord() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _method.invokeMethod('enrollWakeWord');
+    } catch (_) {}
+  }
+
   static Future<String?> consumeInitialShare() async {
     if (!Platform.isAndroid) return null;
     try {

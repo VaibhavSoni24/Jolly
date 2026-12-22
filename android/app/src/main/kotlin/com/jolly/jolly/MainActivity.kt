@@ -39,6 +39,10 @@ class MainActivity : AudioServiceActivity() {
                 JollyForegroundService.BROADCAST_NO_SPEECH -> {
                     sink.success(mapOf("type" to "noSpeech"))
                 }
+                JollyForegroundService.BROADCAST_ENROLL_RESULT -> {
+                    val ok = intent.getBooleanExtra(JollyForegroundService.EXTRA_SUCCESS, false)
+                    sink.success(mapOf("type" to "enrollResult", "success" to ok))
+                }
                 JollyForegroundService.BROADCAST_TASK_REMOVED -> {
                     sink.success(mapOf("type" to "taskRemoved"))
                 }
@@ -54,6 +58,7 @@ class MainActivity : AudioServiceActivity() {
             addAction(JollyForegroundService.BROADCAST_AUDIO_LEVEL)
             addAction(JollyForegroundService.BROADCAST_COMMAND_PCM)
             addAction(JollyForegroundService.BROADCAST_NO_SPEECH)
+            addAction(JollyForegroundService.BROADCAST_ENROLL_RESULT)
             addAction(JollyForegroundService.BROADCAST_TASK_REMOVED)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -124,6 +129,13 @@ class MainActivity : AudioServiceActivity() {
                     "captureCommand" -> {
                         val i = Intent(this, JollyForegroundService::class.java).apply {
                             action = JollyForegroundService.ACTION_CAPTURE_COMMAND
+                        }
+                        startService(i)
+                        result.success(true)
+                    }
+                    "enrollWakeWord" -> {
+                        val i = Intent(this, JollyForegroundService::class.java).apply {
+                            action = JollyForegroundService.ACTION_ENROLL_WAKE
                         }
                         startService(i)
                         result.success(true)

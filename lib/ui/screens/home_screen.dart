@@ -11,13 +11,54 @@ class HomeScreen extends StatefulWidget {
   final JollyController controller;
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  State<HomeScreen> createState() => HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class HomeScreenState extends State<HomeScreen> {
   bool _searching = false;
   String _searchQuery = '';
   List<TrackRecord>? _searchResults;
+
+  bool closeSearchIfOpen() {
+    if (!_searching) return false;
+    setState(() {
+      _searching = false;
+      _searchQuery = '';
+      _searchResults = null;
+    });
+    return true;
+  }
+
+  Future<void> _confirmIgnore(TrackRecord track) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: JollyColors.surface,
+        title: const Text('Not a song?'),
+        content: Text(
+          'Move "${track.title}" to Ignored? You can restore it anytime.',
+          style: const TextStyle(color: JollyColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: JollyColors.lime,
+              foregroundColor: JollyColors.bg,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Move to Ignored'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await widget.controller.ignoreTrack(track);
+    }
+  }
 
   Future<void> _onSearchChanged(String q) async {
     setState(() => _searchQuery = q);
@@ -350,7 +391,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     } else if (val == 'rename') {
                                       await _showRenameDialog(t);
                                     } else if (val == 'ignore') {
-                                      await widget.controller.ignoreTrack(t);
+                                      await _confirmIgnore(t);
                                     } else if (val == 'delete') {
                                       await _showDeleteDialog(t);
                                     }

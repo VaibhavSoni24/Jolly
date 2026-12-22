@@ -19,7 +19,9 @@ enum JollyState {
 enum _JollyIdleMood {
   normal,
   lookingLeft,
+  lookingRight,
   lookingAtUser,
+  happyWiggle,
   sleeping,
 }
 
@@ -34,11 +36,13 @@ class _JollyAnimData extends ChangeNotifier {
   double eyeX = 0.0;
   double eyeY = 0.0;
   double sleep = 0.0;
+  double tilt = 0.0;
 
   void notify() => notifyListeners();
 }
 
-/// Optimized pure-native GLSL 3D Jolly orb with zero-rebuild repainting and cute random idle moods.
+/// Pure-native GLSL 3D Jolly orb with zero-rebuild repainting, 100% transparent bg,
+/// jiggly jelly physics, and cute random idle moods (including rare sleeping Zzz).
 class JollyOrb extends StatefulWidget {
   const JollyOrb({
     super.key,
@@ -67,9 +71,11 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
   final math.Random _rng = math.Random();
 
   double _squashVel = 0.0;
+  double _tiltVel = 0.0;
   double _targetEyeX = 0.0;
   double _targetEyeY = 0.0;
   double _targetSleep = 0.0;
+  double _targetTilt = 0.0;
   _JollyIdleMood _mood = _JollyIdleMood.normal;
 
   Duration _lastTick = Duration.zero;
@@ -106,14 +112,14 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
 
   void _scheduleBlink() {
     _blinkTimer?.cancel();
-    final delayMs = 2400 + _rng.nextInt(2800);
+    final delayMs = 2200 + _rng.nextInt(2800);
     _blinkTimer = Timer(Duration(milliseconds: delayMs), () async {
       if (!mounted) return;
       if (widget.state != JollyState.hi &&
           widget.state != JollyState.error &&
           _mood != _JollyIdleMood.sleeping) {
         _anim.blink = 1.0;
-        await Future<void>.delayed(const Duration(milliseconds: 110));
+        await Future<void>.delayed(const Duration(milliseconds: 105));
         if (mounted) _anim.blink = 0.0;
       }
       _scheduleBlink();
@@ -122,35 +128,67 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
 
   void _scheduleRandomMood() {
     _moodTimer?.cancel();
-    final delaySec = 5 + _rng.nextInt(6);
+    final delaySec = 6 + _rng.nextInt(6);
     _moodTimer = Timer(Duration(seconds: delaySec), () {
       if (!mounted) return;
       if (widget.state == JollyState.idle) {
-        final next = _JollyIdleMood.values[_rng.nextInt(_JollyIdleMood.values.length)];
+        // Weighted random: sleeping is rare (~10%), other cute behaviors more frequent
+        final roll = _rng.nextInt(100);
+        final _JollyIdleMood next;
+        if (roll < 10) {
+          next = _JollyIdleMood.sleeping;
+        } else if (roll < 28) {
+          next = _JollyIdleMood.lookingLeft;
+        } else if (roll < 42) {
+          next = _JollyIdleMood.lookingRight;
+        } else if (roll < 62) {
+          next = _JollyIdleMood.lookingAtUser;
+        } else if (roll < 78) {
+          next = _JollyIdleMood.happyWiggle;
+        } else {
+          next = _JollyIdleMood.normal;
+        }
         _mood = next;
         switch (next) {
           case _JollyIdleMood.normal:
             _targetEyeX = 0.0;
             _targetEyeY = 0.0;
             _targetSleep = 0.0;
+            _targetTilt = 0.0;
           case _JollyIdleMood.lookingLeft:
             _targetEyeX = -0.055;
-            _targetEyeY = -0.01;
+            _targetEyeY = -0.008;
             _targetSleep = 0.0;
+            _targetTilt = -0.14;
+          case _JollyIdleMood.lookingRight:
+            _targetEyeX = 0.055;
+            _targetEyeY = 0.006;
+            _targetSleep = 0.0;
+            _targetTilt = 0.14;
           case _JollyIdleMood.lookingAtUser:
             _targetEyeX = 0.0;
             _targetEyeY = 0.025;
             _targetSleep = 0.0;
+            _targetTilt = 0.0;
+          case _JollyIdleMood.happyWiggle:
+            _targetEyeX = 0.0;
+            _targetEyeY = 0.015;
+            _targetSleep = 0.0;
+            _targetTilt = 0.0;
+            _squashVel += 2.6;
+            _tiltVel += 3.0;
           case _JollyIdleMood.sleeping:
             _targetEyeX = 0.0;
             _targetEyeY = -0.02;
             _targetSleep = 1.0;
+            _targetTilt = 0.08;
         }
       } else {
         _mood = _JollyIdleMood.normal;
         _targetEyeX = 0.0;
         _targetEyeY = 0.0;
         _targetSleep = 0.0;
+        _targetTilt = 0.0;
       }
       _scheduleRandomMood();
     });
@@ -164,30 +202,37 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
     _anim.time += dt;
     _anim.stateIndex = widget.state.index.toDouble();
 
-    // Gentle breathing squish (grounded, no floating)
-    final breathSpeed = _mood == _JollyIdleMood.sleeping ? 1.3 : 2.3;
-    final breathAmp = _mood == _JollyIdleMood.sleeping ? 0.08 : 0.045;
+    final breathSpeed = _mood == _JollyIdleMood.sleeping ? 1.2 : 2.3;
+    final breathAmp = _mood == _JollyIdleMood.sleeping ? 0.09 : 0.045;
     double targetSquash = math.sin(_anim.time * breathSpeed) * breathAmp;
 
     if (widget.state == JollyState.hi) {
-      targetSquash = math.sin(_anim.time * 10.0) * 0.24;
+      targetSquash = math.sin(_anim.time * 10.5) * 0.28;
     } else if (widget.state == JollyState.speaking) {
       targetSquash = (_anim.audioLevel * 0.30) * math.sin(_anim.time * 14.0);
     } else if (widget.state == JollyState.listening) {
-      targetSquash = -_anim.audioLevel * 0.14;
+      targetSquash = -_anim.audioLevel * 0.16;
     }
 
-    const stiffness = 140.0;
-    const damping = 12.0;
+    // Jiggly jelly spring-damper for squash
+    const stiffness = 155.0;
+    const damping = 9.5;
     final force = (targetSquash - _anim.squash) * stiffness;
     _squashVel = (_squashVel + force * dt) * math.exp(-damping * dt);
     _anim.squash += _squashVel * dt;
 
-    // Smooth eye gaze & sleep transitions
-    final lerpFactor = 1.0 - math.exp(-6.0 * dt);
+    // Jiggly jelly spring-damper for tilt/lean
+    final tiltGoal = _mood == _JollyIdleMood.happyWiggle
+        ? math.sin(_anim.time * 7.5) * 0.25
+        : _targetTilt;
+    final tiltForce = (tiltGoal - _anim.tilt) * 120.0;
+    _tiltVel = (_tiltVel + tiltForce * dt) * math.exp(-8.5 * dt);
+    _anim.tilt += _tiltVel * dt;
+
+    final lerpFactor = 1.0 - math.exp(-6.5 * dt);
     if (widget.state == JollyState.thinking) {
-      _anim.eyeX = math.sin(_anim.time * 2.0) * 0.045;
-      _anim.eyeY = math.cos(_anim.time * 1.4) * 0.025;
+      _anim.eyeX = math.sin(_anim.time * 2.2) * 0.05;
+      _anim.eyeY = math.cos(_anim.time * 1.5) * 0.025;
       _anim.sleep = 0.0;
     } else if (widget.state != JollyState.idle) {
       _anim.eyeX += (0.0 - _anim.eyeX) * lerpFactor;
@@ -205,7 +250,6 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
       _anim.shake *= math.exp(-14.0 * dt);
     }
 
-    // Repaint only the canvas, zero widget rebuilds!
     _anim.notify();
   }
 
@@ -215,7 +259,9 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
     _targetSleep = 0.0;
     _targetEyeX = 0.0;
     _targetEyeY = 0.0;
-    _squashVel += 4.2;
+    _targetTilt = 0.0;
+    _squashVel += 4.8;
+    _tiltVel += (_rng.nextBool() ? 1 : -1) * 3.2;
     widget.onTap?.call();
   }
 
@@ -231,7 +277,7 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
       _anim.audioLevel = widget.audioLevel.clamp(0.0, 1.0);
     }
     if (oldWidget.state != widget.state && widget.state == JollyState.hi) {
-      _squashVel += 3.6;
+      _squashVel += 4.0;
     }
   }
 
@@ -284,31 +330,55 @@ class _JollyOrbPainter extends CustomPainter {
         ..setFloat(7, anim.shake)
         ..setFloat(8, anim.eyeX)
         ..setFloat(9, anim.eyeY)
-        ..setFloat(10, anim.sleep);
+        ..setFloat(10, anim.sleep)
+        ..setFloat(11, anim.tilt);
       canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
-      return;
+    } else {
+      final center = Offset(size.width / 2, size.height / 2);
+      final rx = size.width * 0.42 * (1 + anim.squash * 0.1);
+      final ry = size.height * 0.36 * (1 - anim.squash * 0.14);
+      final rect = Rect.fromCenter(center: center, width: rx * 2, height: ry * 2);
+
+      canvas.drawOval(
+        rect,
+        Paint()
+          ..shader = const RadialGradient(
+            center: Alignment(-0.35, -0.45),
+            colors: [Color(0xFFFFFFFF), Color(0xFFD5DDE2)],
+          ).createShader(rect),
+      );
+
+      final eyePaint = Paint()..color = const Color(0xFF0E1113);
+      final eyeR = size.width * 0.042;
+      final eyeY = center.dy - size.height * 0.02;
+      final eyeOffsetX = size.width * 0.11;
+      canvas.drawCircle(Offset(center.dx - eyeOffsetX, eyeY), eyeR, eyePaint);
+      canvas.drawCircle(Offset(center.dx + eyeOffsetX, eyeY), eyeR, eyePaint);
     }
 
-    final center = Offset(size.width / 2, size.height / 2);
-    final rx = size.width * 0.42 * (1 + anim.squash * 0.1);
-    final ry = size.height * 0.36 * (1 - anim.squash * 0.14);
-    final rect = Rect.fromCenter(center: center, width: rx * 2, height: ry * 2);
-
-    canvas.drawOval(
-      rect,
-      Paint()
-        ..shader = const RadialGradient(
-          center: Alignment(-0.35, -0.45),
-          colors: [Color(0xFFFFFFFF), Color(0xFFD5DDE2)],
-        ).createShader(rect),
-    );
-
-    final eyePaint = Paint()..color = const Color(0xFF0E1113);
-    final eyeR = size.width * 0.042;
-    final eyeY = center.dy - size.height * 0.02;
-    final eyeOffsetX = size.width * 0.11;
-    canvas.drawCircle(Offset(center.dx - eyeOffsetX, eyeY), eyeR, eyePaint);
-    canvas.drawCircle(Offset(center.dx + eyeOffsetX, eyeY), eyeR, eyePaint);
+    // Cute floating Zzz bubbles when sleeping
+    if (anim.sleep > 0.35) {
+      final alpha = ((anim.sleep - 0.35) / 0.65).clamp(0.0, 1.0);
+      final labels = ['z', 'z', 'Z'];
+      for (int i = 0; i < 3; i++) {
+        final phase = (anim.time * 0.55 + i * 0.33) % 1.0;
+        final fade = math.sin(phase * math.pi) * alpha;
+        final dx = size.width * (0.64 + i * 0.08 + math.sin(phase * 4) * 0.02);
+        final dy = size.height * (0.24 - phase * 0.22);
+        final tp = TextPainter(
+          text: TextSpan(
+            text: labels[i],
+            style: TextStyle(
+              color: Color.fromRGBO(210, 235, 160, fade),
+              fontSize: (size.width * (0.11 + i * 0.03)).clamp(9.0, 22.0),
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, Offset(dx, dy));
+      }
+    }
   }
 
   @override

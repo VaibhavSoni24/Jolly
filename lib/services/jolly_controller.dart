@@ -130,6 +130,14 @@ class JollyController extends ChangeNotifier {
           isError: false,
         );
         break;
+      case 'enrollResult':
+        final ok = event['success'] as bool? ?? false;
+        if (ok) {
+          await _reply('Got it! I learned your "Hey Jolly" voice.');
+        } else {
+          await _reply('I did not hear "Hey Jolly" clearly. Tap the wave icon to try again.', isError: true);
+        }
+        break;
       case 'commandPcm':
         final raw = event['samples'] as List<dynamic>?;
         if (raw != null && raw.isNotEmpty) {
@@ -341,6 +349,19 @@ class JollyController extends ChangeNotifier {
     jollyState = JollyState.listening;
     notifyListeners();
     await NativeBridge.captureCommand();
+  }
+
+  Future<void> calibrateHeyJolly() async {
+    if (jollyState == JollyState.listening) return;
+    jollyState = JollyState.listening;
+    chatMessages.add(
+      const ChatMessage(
+        text: 'Say "Hey Jolly" now to calibrate...',
+        isUser: false,
+      ),
+    );
+    notifyListeners();
+    await NativeBridge.enrollWakeWord();
   }
 
   Future<void> handleSharedOrPastedUrl(String url) async {

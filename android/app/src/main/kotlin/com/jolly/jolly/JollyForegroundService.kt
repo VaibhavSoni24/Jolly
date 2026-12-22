@@ -34,13 +34,16 @@ class JollyForegroundService : Service() {
         const val ACTION_START = "com.jolly.jolly.START_SERVICE"
         const val ACTION_STOP = "com.jolly.jolly.STOP_SERVICE"
         const val ACTION_CAPTURE_COMMAND = "com.jolly.jolly.CAPTURE_COMMAND"
+        const val ACTION_ENROLL_WAKE = "com.jolly.jolly.ENROLL_WAKE"
         const val BROADCAST_WAKE_WORD = "com.jolly.jolly.WAKE_WORD"
         const val BROADCAST_AUDIO_LEVEL = "com.jolly.jolly.AUDIO_LEVEL"
         const val BROADCAST_COMMAND_PCM = "com.jolly.jolly.COMMAND_PCM"
         const val BROADCAST_NO_SPEECH = "com.jolly.jolly.NO_SPEECH"
+        const val BROADCAST_ENROLL_RESULT = "com.jolly.jolly.ENROLL_RESULT"
         const val BROADCAST_TASK_REMOVED = "com.jolly.jolly.TASK_REMOVED"
         const val EXTRA_LEVEL = "level"
         const val EXTRA_PCM = "pcm"
+        const val EXTRA_SUCCESS = "success"
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
@@ -53,6 +56,7 @@ class JollyForegroundService : Service() {
 
     private val running = AtomicBoolean(false)
     private val capturingCommand = AtomicBoolean(false)
+    private val enrollingWake = AtomicBoolean(false)
     private var workerThread: Thread? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -70,6 +74,12 @@ class JollyForegroundService : Service() {
             }
             ACTION_CAPTURE_COMMAND -> {
                 if (!capturingCommand.getAndSet(true)) {
+                    requestDucking()
+                }
+                return START_STICKY
+            }
+            ACTION_ENROLL_WAKE -> {
+                if (!enrollingWake.getAndSet(true)) {
                     requestDucking()
                 }
                 return START_STICKY
@@ -216,7 +226,7 @@ class JollyForegroundService : Service() {
                     })
                 }
 
-                val isCap = capturingCommand.get()
+                val isCap = capturingCommand.get() || enrollingWake.get()
                 if (isCap && !wasCapturing) {
                     commandBuffer.clear()
                     silentFrames = 0
@@ -224,7 +234,22 @@ class JollyForegroundService : Service() {
                 }
                 wasCapturing = isCap
 
-                if (isCap) {
+                if (enrollingWake.get()) {
+                    for (i in 0 until read) commandBuffer.add(floatBuf[i])
+                    if (rms >= 0.018f) speechFrames++
+                    if (commandBuffer.size >= sampleRate * 2.4) {
+                        val pcmOut = commandBuffer.toFloatArray()
+                        commandBuffer.clear()
+                        enrollingWake.set(false)
+                        wasCapturing = false
+                        abandonDucking()
+                        val ok = speechFrames >= 2 && engine.enrollHeyJolly(pcmOut)
+                        sendBroadcast(Intent(BROADCAST_ENROLL_RESULT).apply {
+                            setPackage(packageName)
+                            putExtra(EXTRA_SUCCESS, ok)
+                        })
+                    }
+                } else if (capturingCommand.get()) {
                     for (i in 0 until read) commandBuffer.add(floatBuf[i])
                     if (rms >= 0.020f) {
                         speechFrames++
