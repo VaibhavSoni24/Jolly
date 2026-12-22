@@ -56,8 +56,9 @@ object MediaStoreScanner {
 
                 val ext = file.extension.lowercase()
                 val format = if (ext.isNotEmpty()) ".$ext" else ".m4a"
-                val title = cursor.getString(colTitle)?.takeIf { it.isNotBlank() }
-                    ?: file.nameWithoutExtension
+                val title = file.nameWithoutExtension.ifBlank {
+                    cursor.getString(colTitle) ?: "Unknown Track"
+                }
                 val artist = cursor.getString(colArtist)?.takeIf { it.isNotBlank() && it != "<unknown>" }
                     ?: "Unknown Artist"
                 val album = cursor.getString(colAlbum) ?: ""

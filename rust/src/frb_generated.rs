@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1026306538;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -18295341;
 
 // Section: executor
 
@@ -183,6 +183,39 @@ fn wire__crate__api__delete_playlist_impl(
             move |context| {
                 transform_result_sse::<_, String>((move || {
                     let output_ok = crate::api::delete_playlist(api_playlist_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__delete_track_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "delete_track",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_track_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::delete_track(api_track_path)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -450,6 +483,40 @@ fn wire__crate__api__remove_track_from_playlist_impl(
                 transform_result_sse::<_, String>((move || {
                     let output_ok =
                         crate::api::remove_track_from_playlist(api_playlist_id, api_track_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__rename_track_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "rename_track",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_track_path = <String>::sse_decode(&mut deserializer);
+            let api_new_title = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::rename_track(api_track_path, api_new_title)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -919,20 +986,22 @@ fn pde_ffi_dispatcher_primary_impl(
         2 => wire__crate__api__configure_whisper_model_impl(port, ptr, rust_vec_len, data_len),
         3 => wire__crate__api__create_playlist_impl(port, ptr, rust_vec_len, data_len),
         4 => wire__crate__api__delete_playlist_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__get_active_tracks_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__get_ignored_tracks_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__get_playlist_tracks_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__get_playlists_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__ignore_track_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__init_database_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__parse_command_intent_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__remove_track_from_playlist_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__restore_track_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__search_playlists_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__search_tracks_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__transcribe_audio_pcm_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__update_playlist_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__upsert_tracks_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__delete_track_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__get_active_tracks_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__get_ignored_tracks_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__get_playlist_tracks_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__get_playlists_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__ignore_track_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__init_database_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__parse_command_intent_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__remove_track_from_playlist_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__rename_track_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__restore_track_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__search_playlists_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__search_tracks_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__transcribe_audio_pcm_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__update_playlist_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__upsert_tracks_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

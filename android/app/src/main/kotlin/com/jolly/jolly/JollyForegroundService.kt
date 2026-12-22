@@ -37,6 +37,7 @@ class JollyForegroundService : Service() {
         const val BROADCAST_WAKE_WORD = "com.jolly.jolly.WAKE_WORD"
         const val BROADCAST_AUDIO_LEVEL = "com.jolly.jolly.AUDIO_LEVEL"
         const val BROADCAST_COMMAND_PCM = "com.jolly.jolly.COMMAND_PCM"
+        const val BROADCAST_NO_SPEECH = "com.jolly.jolly.NO_SPEECH"
         const val BROADCAST_TASK_REMOVED = "com.jolly.jolly.TASK_REMOVED"
         const val EXTRA_LEVEL = "level"
         const val EXTRA_PCM = "pcm"
@@ -68,8 +69,9 @@ class JollyForegroundService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_CAPTURE_COMMAND -> {
-                requestDucking()
-                capturingCommand.set(true)
+                if (!capturingCommand.getAndSet(true)) {
+                    requestDucking()
+                }
                 return START_STICKY
             }
         }
@@ -188,6 +190,8 @@ class JollyForegroundService : Service() {
             val floatBuf = FloatArray(chunkSamples)
             val commandBuffer = ArrayList<Float>()
             var silentFrames = 0
+            var speechFrames = 0
+            var wasCapturing = false
             var lastLevelSentMs = 0L
 
             while (running.get()) {
@@ -212,18 +216,40 @@ class JollyForegroundService : Service() {
                     })
                 }
 
-                if (capturingCommand.get()) {
-                    for (i in 0 until read) commandBuffer.add(floatBuf[i])
-                    if (rms < 0.015f) silentFrames++ else silentFrames = 0
+                val isCap = capturingCommand.get()
+                if (isCap && !wasCapturing) {
+                    commandBuffer.clear()
+                    silentFrames = 0
+                    speechFrames = 0
+                }
+                wasCapturing = isCap
 
-                    // Capture up to 4.5s or stop after ~1.1s trailing silence once speech started
-                    val enoughAudio = commandBuffer.size >= sampleRate * 4.5
-                    val silenceDone = commandBuffer.size >= sampleRate * 1.2 && silentFrames >= 14
-                    if (enoughAudio || silenceDone) {
+                if (isCap) {
+                    for (i in 0 until read) commandBuffer.add(floatBuf[i])
+                    if (rms >= 0.020f) {
+                        speechFrames++
+                        silentFrames = 0
+                    } else {
+                        silentFrames++
+                    }
+
+                    // Listen for at least 3.0s; stop after 1.1s trailing silence once speech occurred, or max 5.0s
+                    val elapsedSamples = commandBuffer.size
+                    val noSpeechTimeout = elapsedSamples >= sampleRate * 3 && speechFrames < 3
+                    val speechDone = speechFrames >= 3 && elapsedSamples >= sampleRate * 1.5 && silentFrames >= 14
+                    val maxCap = elapsedSamples >= sampleRate * 5
+
+                    if (noSpeechTimeout) {
+                        commandBuffer.clear()
+                        capturingCommand.set(false)
+                        wasCapturing = false
+                        abandonDucking()
+                        sendBroadcast(Intent(BROADCAST_NO_SPEECH).apply { setPackage(packageName) })
+                    } else if (speechDone || maxCap) {
                         val pcmOut = commandBuffer.toFloatArray()
                         commandBuffer.clear()
-                        silentFrames = 0
                         capturingCommand.set(false)
+                        wasCapturing = false
                         abandonDucking()
                         sendBroadcast(Intent(BROADCAST_COMMAND_PCM).apply {
                             setPackage(packageName)
@@ -233,8 +259,10 @@ class JollyForegroundService : Service() {
                 } else if (read == chunkSamples && engine.processChunk(floatBuf)) {
                     requestDucking()
                     capturingCommand.set(true)
+                    wasCapturing = true
                     commandBuffer.clear()
                     silentFrames = 0
+                    speechFrames = 0
                     sendBroadcast(Intent(BROADCAST_WAKE_WORD).apply {
                         setPackage(packageName)
                     })

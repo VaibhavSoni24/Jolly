@@ -36,6 +36,9 @@ class MainActivity : AudioServiceActivity() {
                         sink.success(mapOf("type" to "commandPcm", "samples" to pcm.map { it.toDouble() }))
                     }
                 }
+                JollyForegroundService.BROADCAST_NO_SPEECH -> {
+                    sink.success(mapOf("type" to "noSpeech"))
+                }
                 JollyForegroundService.BROADCAST_TASK_REMOVED -> {
                     sink.success(mapOf("type" to "taskRemoved"))
                 }
@@ -50,6 +53,7 @@ class MainActivity : AudioServiceActivity() {
             addAction(JollyForegroundService.BROADCAST_WAKE_WORD)
             addAction(JollyForegroundService.BROADCAST_AUDIO_LEVEL)
             addAction(JollyForegroundService.BROADCAST_COMMAND_PCM)
+            addAction(JollyForegroundService.BROADCAST_NO_SPEECH)
             addAction(JollyForegroundService.BROADCAST_TASK_REMOVED)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

@@ -231,6 +231,30 @@ pub fn restore_track(track_path: &str) -> Result<(), String> {
     })
 }
 
+pub fn rename_track(track_path: &str, new_title: &str) -> Result<(), String> {
+    with_db(|conn| {
+        conn.execute(
+            "UPDATE tracks SET title = ?1 WHERE path = ?2",
+            params![new_title, track_path],
+        )
+        .map_err(|e| format!("Rename error: {e}"))?;
+        Ok(())
+    })
+}
+
+pub fn delete_track(track_path: &str) -> Result<(), String> {
+    with_db(|conn| {
+        conn.execute("DELETE FROM tracks WHERE path = ?1", params![track_path])
+            .map_err(|e| format!("Delete track error: {e}"))?;
+        conn.execute(
+            "DELETE FROM ignored_tracks WHERE path = ?1",
+            params![track_path],
+        )
+        .map_err(|e| format!("Delete ignored error: {e}"))?;
+        Ok(())
+    })
+}
+
 pub fn get_ignored_tracks() -> Result<Vec<TrackRecord>, String> {
     with_db(|conn| {
         let mut stmt = conn

@@ -43,6 +43,7 @@ pub fn transcribe_pcm_f32(samples: &[f32]) -> Result<String, String> {
             .map_err(|e| format!("Failed to create Whisper state: {e}"))?;
 
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+        params.set_n_threads(4);
         params.set_language(Some("en"));
         params.set_translate(false);
         params.set_no_context(true);

@@ -37,6 +37,8 @@ class TrackArtwork extends StatelessWidget {
                 File(artPath!),
                 width: size,
                 height: size,
+                cacheWidth: (size * 2).round(),
+                cacheHeight: (size * 2).round(),
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => _fallback(),
               )

@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' as frb;
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -36,11 +35,12 @@ class ChatMessage {
 }
 
 class JollyController extends ChangeNotifier {
-  JollyController({required this.audioHandler});
+  JollyController({required this.audioHandler}) {
+    audioHandler.onTrackChanged = notifyListeners;
+  }
 
   final JollyAudioHandler audioHandler;
   final YouTubeDownloaderService _downloader = YouTubeDownloaderService();
-  final FlutterTts _tts = FlutterTts();
 
   List<TrackRecord> tracks = [];
   List<TrackRecord> ignoredTracks = [];
@@ -51,7 +51,7 @@ class JollyController extends ChangeNotifier {
   PlaylistSortField playlistSort = PlaylistSortField.name;
 
   JollyState jollyState = JollyState.idle;
-  double audioLevel = 0.0;
+  final ValueNotifier<double> audioLevelNotifier = ValueNotifier<double>(0.0);
   bool isChatOpen = false;
   bool isDownloading = false;
 
@@ -59,7 +59,6 @@ class JollyController extends ChangeNotifier {
   final List<ChatMessage> chatMessages = [];
   YouTubeCandidate? pendingDownload;
 
-  /// Callback set by UI shell to auto-open Jolly Chat on share intent or wake word.
   VoidCallback? onRequestOpenChat;
 
   StreamSubscription<Map<dynamic, dynamic>>? _nativeSub;
@@ -67,6 +66,8 @@ class JollyController extends ChangeNotifier {
 
   TrackRecord? get currentTrack => audioHandler.currentTrack;
 
+  /// Fast startup: initialize SQLite + load cached library before first frame,
+  /// then run MediaStore scan, foreground service, and model prep asynchronously.
   Future<void> init() async {
     if (_initialized) return;
     _initialized = true;
@@ -74,25 +75,22 @@ class JollyController extends ChangeNotifier {
     final docs = await getApplicationDocumentsDirectory();
     final dbPath = p.join(docs.path, 'jolly.db');
     await rust_api.initDatabase(dbPath: dbPath);
-
-    // Copy bundled whisper model if present in assets/models/
-    await _prepareWhisperModel(docs.path);
-
-    // Configure TTS
-    await _tts.setLanguage('en-US');
-    await _tts.setSpeechRate(0.5);
-
-    // Load cached SQLite data immediately
     await refreshAll();
 
-    // Request permissions and start Android ForegroundService + MediaStore scan
+    // Defer heavy background setup so app launches in <1s
+    unawaited(_initBackgroundServices(docs.path));
+  }
+
+  Future<void> _initBackgroundServices(String docsPath) async {
+    unawaited(_prepareWhisperModel(docsPath));
+
+    _nativeSub = NativeBridge.eventStream.listen(_handleNativeEvent);
+
     final granted = await NativeBridge.requestRequiredPermissions();
     if (granted) {
       await scanLibrary();
     }
     await NativeBridge.startForegroundService();
-
-    _nativeSub = NativeBridge.eventStream.listen(_handleNativeEvent);
 
     final shared = await NativeBridge.consumeInitialShare();
     if (shared != null && shared.trim().isNotEmpty) {
@@ -108,9 +106,7 @@ class JollyController extends ChangeNotifier {
         final data = await rootBundle.load('assets/models/$modelName');
         await dest.parent.create(recursive: true);
         await dest.writeAsBytes(data.buffer.asUint8List());
-      } catch (_) {
-        // Model download script places it in assets/models/ before release build.
-      }
+      } catch (_) {}
     }
     if (await dest.exists()) {
       await rust_api.configureWhisperModel(modelPath: dest.path);
@@ -122,12 +118,17 @@ class JollyController extends ChangeNotifier {
     switch (type) {
       case 'audioLevel':
         final lvl = (event['level'] as num?)?.toDouble() ?? 0.0;
-        audioLevel = lvl;
-        notifyListeners();
+        audioLevelNotifier.value = lvl;
         break;
       case 'wakeWord':
         jollyState = JollyState.listening;
         notifyListeners();
+        break;
+      case 'noSpeech':
+        await _reply(
+          "Didn't quite get that, please try again.",
+          isError: false,
+        );
         break;
       case 'commandPcm':
         final raw = event['samples'] as List<dynamic>?;
@@ -154,21 +155,16 @@ class JollyController extends ChangeNotifier {
     try {
       final f32 = Float32List.fromList(samples);
       final transcript = await rust_api.transcribeAudioPcm(samples: f32);
-      if (transcript.trim().isEmpty) {
-        jollyState = JollyState.idle;
-        notifyListeners();
+      final cleaned = transcript.trim();
+      if (cleaned.isEmpty ||
+          cleaned == '[BLANK_AUDIO]' ||
+          cleaned.startsWith('(') && cleaned.endsWith(')')) {
+        await _reply("Didn't quite get that, please try again.");
         return;
       }
-      await submitCommand(transcript, fromVoice: true);
-    } catch (e) {
-      jollyState = JollyState.error;
-      notifyListeners();
-      Future<void>.delayed(const Duration(seconds: 2), () {
-        if (jollyState == JollyState.error) {
-          jollyState = JollyState.idle;
-          notifyListeners();
-        }
-      });
+      await submitCommand(cleaned, fromVoice: true);
+    } catch (_) {
+      await _reply("Didn't quite get that, please try again.", isError: true);
     }
   }
 
@@ -241,6 +237,32 @@ class JollyController extends ChangeNotifier {
     await refreshAll();
   }
 
+  Future<void> renameTrack(TrackRecord track, String newTitle) async {
+    final trimmed = newTitle.trim();
+    if (trimmed.isEmpty) return;
+    await rust_api.renameTrack(trackPath: track.path, newTitle: trimmed);
+    await refreshAll();
+  }
+
+  Future<void> deleteTrack(TrackRecord track) async {
+    try {
+      final f = File(track.path);
+      if (await f.exists()) {
+        await f.delete();
+      }
+    } catch (_) {}
+    await rust_api.deleteTrack(trackPath: track.path);
+    await NativeBridge.scanFile(track.path);
+    await refreshAll();
+  }
+
+  bool playlistNameExists(String name, {int? excludePlaylistId}) {
+    final lower = name.trim().toLowerCase();
+    return playlists.any(
+      (p) => p.name.trim().toLowerCase() == lower && p.id != excludePlaylistId,
+    );
+  }
+
   Future<int> createPlaylist({
     required String name,
     String? coverPath,
@@ -306,7 +328,6 @@ class JollyController extends ChangeNotifier {
     });
   }
 
-  /// Ephemeral chat: wipe all messages when closed.
   void closeChat() {
     isChatOpen = false;
     chatMessages.clear();
@@ -316,6 +337,7 @@ class JollyController extends ChangeNotifier {
   }
 
   Future<void> startVoiceCapture() async {
+    if (jollyState == JollyState.listening) return;
     jollyState = JollyState.listening;
     notifyListeners();
     await NativeBridge.captureCommand();
@@ -331,17 +353,20 @@ class JollyController extends ChangeNotifier {
     try {
       final candidate = await _downloader.resolveUrl(url);
       if (candidate == null) {
-        await _reply('Could not find audio for that link.', isError: true);
+        await _reply("I couldn't find any audio for that link.", isError: true);
         return;
       }
       pendingDownload = candidate;
-      final dur = formatHumanDuration(candidate.durationMs);
+      final dur = candidate.durationMs > 0
+          ? ' (${formatHumanDuration(candidate.durationMs)})'
+          : '';
       await _reply(
-        "I found '${candidate.title}' ($dur). Do you want me to download it?",
+        "I found '${candidate.title}'$dur. Do you want me to download it?",
         isConfirmation: true,
       );
     } catch (e) {
-      await _reply('Blocked or unavailable: ${e.toString()}', isError: true);
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      await _reply(msg, isError: true);
     }
   }
 
@@ -386,15 +411,17 @@ class JollyController extends ChangeNotifier {
         'Downloaded and playing ${dl.title} (${dl.format}).',
         highlighted: dl.title,
       );
-    } catch (e) {
-      await _reply('Download failed: ${e.toString()}', isError: true);
+    } catch (_) {
+      await _reply(
+        'Unable to download that track right now. Please try again in a moment.',
+        isError: true,
+      );
     } finally {
       isDownloading = false;
       notifyListeners();
     }
   }
 
-  /// Shared deterministic Rust rule-based intent engine for BOTH voice and text chat.
   Future<void> submitCommand(String rawText, {bool fromVoice = false}) async {
     final text = rawText.trim();
     if (text.isEmpty) return;
@@ -410,14 +437,14 @@ class JollyController extends ChangeNotifier {
         if (pendingDownload != null) {
           await confirmPendingDownload(true);
         } else {
-          await _reply('Nothing is waiting for confirmation.', speak: fromVoice);
+          await _reply('Nothing is waiting for confirmation.');
         }
         break;
       case JollyIntentKind.confirmNo:
         if (pendingDownload != null) {
           await confirmPendingDownload(false);
         } else {
-          await _reply('Okay.', speak: fromVoice);
+          await _reply('Okay.');
         }
         break;
       case JollyIntentKind.downloadUrl:
@@ -425,61 +452,61 @@ class JollyController extends ChangeNotifier {
         break;
       case JollyIntentKind.pause:
         await audioHandler.pause();
-        await _reply('Paused playback.', speak: fromVoice);
+        await _reply('Paused playback.');
         break;
       case JollyIntentKind.resume:
         await audioHandler.play();
-        await _reply('Resumed playback.', speak: fromVoice);
+        await _reply('Resumed playback.');
         break;
       case JollyIntentKind.playPause:
         if (audioHandler.player.playing) {
           await audioHandler.pause();
-          await _reply('Paused playback.', speak: fromVoice);
+          await _reply('Paused playback.');
         } else {
           await audioHandler.play();
-          await _reply('Resumed playback.', speak: fromVoice);
+          await _reply('Resumed playback.');
         }
         break;
       case JollyIntentKind.next:
         await audioHandler.skipToNext();
-        await _reply('Skipped to next track.', speak: fromVoice);
+        await _reply('Skipped to next track.');
         break;
       case JollyIntentKind.previous:
         await audioHandler.skipToPrevious();
-        await _reply('Playing previous track.', speak: fromVoice);
+        await _reply('Playing previous track.');
         break;
       case JollyIntentKind.shuffleOn:
         await audioHandler.setShuffle(true);
-        await _reply('Shuffle turned on.', speak: fromVoice);
+        await _reply('Shuffle turned on.');
         break;
       case JollyIntentKind.shuffleOff:
         await audioHandler.setShuffle(false);
-        await _reply('Shuffle turned off.', speak: fromVoice);
+        await _reply('Shuffle turned off.');
         break;
       case JollyIntentKind.repeatOff:
         await audioHandler.setRepeat(JollyRepeatMode.off);
-        await _reply('Repeat turned off.', speak: fromVoice);
+        await _reply('Repeat turned off.');
         break;
       case JollyIntentKind.repeatAll:
         await audioHandler.setRepeat(JollyRepeatMode.all);
-        await _reply('Repeat all enabled.', speak: fromVoice);
+        await _reply('Repeat all enabled.');
         break;
       case JollyIntentKind.repeatOne:
         await audioHandler.setRepeat(JollyRepeatMode.one);
-        await _reply('Repeating current track.', speak: fromVoice);
+        await _reply('Repeating current track.');
         break;
       case JollyIntentKind.volumeUp:
         await audioHandler.setVolume(audioHandler.volume + 0.15);
-        await _reply('Volume increased.', speak: fromVoice);
+        await _reply('Volume increased.');
         break;
       case JollyIntentKind.volumeDown:
         await audioHandler.setVolume(audioHandler.volume - 0.15);
-        await _reply('Volume decreased.', speak: fromVoice);
+        await _reply('Volume decreased.');
         break;
       case JollyIntentKind.volumeSet:
         final pct = intent.volumePercent ?? 50;
         await audioHandler.setVolume(pct / 100.0);
-        await _reply('Volume set to $pct%.', speak: fromVoice);
+        await _reply('Volume set to $pct%.');
         break;
       case JollyIntentKind.ignoreTrack:
         TrackRecord? target;
@@ -491,9 +518,9 @@ class JollyController extends ChangeNotifier {
         }
         if (target != null) {
           await ignoreTrack(target);
-          await _reply('Moved ${target.title} to Ignored.', highlighted: target.title, speak: fromVoice);
+          await _reply('Moved ${target.title} to Ignored.', highlighted: target.title);
         } else {
-          await _reply('Could not find that track to ignore.', isError: true, speak: fromVoice);
+          await _reply('Could not find that track to ignore.', isError: true);
         }
         break;
       case JollyIntentKind.restoreTrack:
@@ -503,18 +530,19 @@ class JollyController extends ChangeNotifier {
         if (ignoredMatch.isNotEmpty) {
           final t = ignoredMatch.first;
           await restoreTrack(t);
-          await _reply('Restored ${t.title} to Home.', highlighted: t.title, speak: fromVoice);
+          await _reply('Restored ${t.title} to Home.', highlighted: t.title);
         } else {
-          await _reply('No matching track in Ignored.', isError: true, speak: fromVoice);
+          await _reply('No matching track in Ignored.', isError: true);
         }
         break;
       case JollyIntentKind.playPlaylist:
         final matches = await rust_api.searchPlaylists(query: intent.query, limit: 1);
         if (matches.isNotEmpty) {
           await playPlaylist(matches.first);
-          await _reply('Playing playlist ${matches.first.name}.', highlighted: matches.first.name, speak: fromVoice);
+          await _reply('Playing playlist ${matches.first.name}.',
+              highlighted: matches.first.name);
         } else {
-          await _reply('Could not find playlist "${intent.query}".', isError: true, speak: fromVoice);
+          await _reply('Could not find playlist "${intent.query}".', isError: true);
         }
         break;
       case JollyIntentKind.playSong:
@@ -525,25 +553,25 @@ class JollyController extends ChangeNotifier {
           await _reply(
             'Playing ${track.title} from your local library',
             highlighted: track.title,
-            speak: fromVoice,
           );
         } else {
-          // Not found locally -> search YouTube with music-only firewall & ask confirmation
           try {
             final candidate = await _downloader.searchMusic(intent.query);
             if (candidate != null) {
               pendingDownload = candidate;
-              final dur = formatHumanDuration(candidate.durationMs);
+              final dur = candidate.durationMs > 0
+                  ? ' (${formatHumanDuration(candidate.durationMs)})'
+                  : '';
               await _reply(
-                "I found '${candidate.title}' ($dur). Do you want me to download it?",
+                "I found '${candidate.title}'$dur. Do you want me to download it?",
                 isConfirmation: true,
-                speak: fromVoice,
               );
             } else {
-              await _reply('No matching music found for "${intent.query}".', isError: true, speak: fromVoice);
+              await _reply('No matching music found for "${intent.query}".',
+                  isError: true);
             }
           } catch (e) {
-            await _reply('Could not search YouTube: $e', isError: true, speak: fromVoice);
+            await _reply(e.toString().replaceFirst('Exception: ', ''), isError: true);
           }
         }
         break;
@@ -551,7 +579,6 @@ class JollyController extends ChangeNotifier {
         await _reply(
           'Try commands like "Play <song>", "Pause", "Shuffle on", or paste a YouTube link.',
           isError: true,
-          speak: fromVoice,
         );
         break;
     }
@@ -562,7 +589,6 @@ class JollyController extends ChangeNotifier {
     String? highlighted,
     bool isConfirmation = false,
     bool isError = false,
-    bool speak = false,
   }) async {
     chatMessages.add(
       ChatMessage(
@@ -572,16 +598,12 @@ class JollyController extends ChangeNotifier {
         isConfirmation: isConfirmation,
       ),
     );
-    jollyState = isError ? JollyState.error : (speak ? JollyState.speaking : JollyState.idle);
+    jollyState = isError ? JollyState.error : JollyState.idle;
     notifyListeners();
 
-    if (speak) {
-      await _tts.speak(msg);
-    }
-
-    if (jollyState == JollyState.error || jollyState == JollyState.speaking) {
-      Future<void>.delayed(const Duration(milliseconds: 1400), () {
-        if (jollyState != JollyState.listening && jollyState != JollyState.thinking) {
+    if (jollyState == JollyState.error) {
+      Future<void>.delayed(const Duration(milliseconds: 1200), () {
+        if (jollyState == JollyState.error) {
           jollyState = JollyState.idle;
           notifyListeners();
         }
@@ -592,6 +614,7 @@ class JollyController extends ChangeNotifier {
   @override
   void dispose() {
     _nativeSub?.cancel();
+    audioLevelNotifier.dispose();
     _downloader.dispose();
     super.dispose();
   }

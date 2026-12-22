@@ -102,7 +102,7 @@ val buildRustJollyCore by tasks.registering {
             )
             val wrapperPath = wrapperFile.absolutePath.replace("\\", "/")
 
-            val pb = ProcessBuilder("cargo", "build", "--release", "--target", t.rustTarget)
+            val pb = ProcessBuilder("cargo", "build", "--release", "--features", "whisper", "--target", t.rustTarget)
             pb.directory(rustDir)
             pb.inheritIO()
             val env = pb.environment()

@@ -73,20 +73,23 @@ class _JollyAppState extends State<JollyApp> {
         return Stack(
           children: [
             if (child != null) child,
-            // Floating mini 3D Jolly orb anchored bottom-right across all screens
+            // Anchored 3D Jolly orb: sits above mini-player when playing so it never blocks controls
             ListenableBuilder(
               listenable: widget.controller,
               builder: (context, _) {
                 if (widget.controller.isChatOpen) {
                   return const SizedBox.shrink();
                 }
-                return Positioned(
-                  right: 14,
-                  bottom: 84,
+                final hasTrack = widget.controller.currentTrack != null;
+                return AnimatedPositioned(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  right: 16,
+                  bottom: hasTrack ? 156 : 84,
                   child: JollyOrb(
                     state: widget.controller.jollyState,
-                    audioLevel: widget.controller.audioLevel,
-                    size: 70,
+                    audioLevelListenable: widget.controller.audioLevelNotifier,
+                    size: 68,
                     onTap: _openChatOverlay,
                   ),
                 );

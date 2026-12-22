@@ -39,6 +39,74 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _showRenameDialog(TrackRecord track) async {
+    final ctrl = TextEditingController(text: track.title);
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: JollyColors.surface,
+        title: const Text('Rename song'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: const TextStyle(color: JollyColors.textPrimary),
+          decoration: const InputDecoration(
+            hintText: 'Song title',
+            hintStyle: TextStyle(color: JollyColors.textMuted),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: JollyColors.lime,
+              foregroundColor: JollyColors.bg,
+            ),
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (newName != null && newName.isNotEmpty) {
+      await widget.controller.renameTrack(track, newName);
+    }
+  }
+
+  Future<void> _showDeleteDialog(TrackRecord track) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: JollyColors.surface,
+        title: const Text('Delete song?'),
+        content: Text(
+          'This will permanently delete "${track.title}" from your device storage.',
+          style: const TextStyle(color: JollyColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: JollyColors.danger,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await widget.controller.deleteTrack(track);
+    }
+  }
+
   Future<void> _showAddToPlaylistDialog(TrackRecord track) async {
     final playlists = widget.controller.playlists;
     await showModalBottomSheet(
@@ -142,7 +210,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ),
                                 ),
                                 Text(
-                                  '${widget.controller.tracks.length} local tracks • Offline',
+                                  '${widget.controller.tracks.length} local tracks',
                                   style: const TextStyle(
                                     color: JollyColors.textSecondary,
                                     fontSize: 13,
@@ -207,90 +275,110 @@ class _HomeScreenState extends State<HomeScreen> {
                   backgroundColor: JollyColors.surface,
                   onRefresh: widget.controller.scanLibrary,
                   child: ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 12, 140),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 12, 180),
+                    itemExtent: 68,
+                    cacheExtent: 600,
                     itemCount: displayTracks.length,
                     itemBuilder: (context, index) {
                       final t = displayTracks[index];
                       final isActive = widget.controller.currentTrack?.path == t.path;
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => widget.controller.playTrack(t, queue: displayTracks),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
-                          child: Row(
-                            children: [
-                              TrackArtwork(artPath: t.artPath, size: 50, borderRadius: 10),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      t.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: isActive
-                                            ? JollyColors.lime
-                                            : JollyColors.textPrimary,
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w600,
+                      return RepaintBoundary(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => widget.controller.playTrack(t, queue: displayTracks),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
+                            child: Row(
+                              children: [
+                                TrackArtwork(artPath: t.artPath, size: 50, borderRadius: 10),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        t.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: isActive
+                                              ? JollyColors.lime
+                                              : JollyColors.textPrimary,
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600,
+                                        ),
                                       ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            t.artist,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: JollyColors.textSecondary,
-                                              fontSize: 12.5,
+                                      const SizedBox(height: 3),
+                                      Row(
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              t.artist,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: JollyColors.textSecondary,
+                                                fontSize: 12.5,
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        FormatBadge(format: t.format),
-                                      ],
+                                          const SizedBox(width: 6),
+                                          FormatBadge(format: t.format),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  formatDuration(t.durationMs),
+                                  style: const TextStyle(
+                                    color: JollyColors.textSecondary,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                                PopupMenuButton<String>(
+                                  color: JollyColors.surfaceElevated,
+                                  icon: const Icon(
+                                    Icons.more_vert_rounded,
+                                    color: JollyColors.textSecondary,
+                                  ),
+                                  onSelected: (val) async {
+                                    if (val == 'playlist') {
+                                      await _showAddToPlaylistDialog(t);
+                                    } else if (val == 'rename') {
+                                      await _showRenameDialog(t);
+                                    } else if (val == 'ignore') {
+                                      await widget.controller.ignoreTrack(t);
+                                    } else if (val == 'delete') {
+                                      await _showDeleteDialog(t);
+                                    }
+                                  },
+                                  itemBuilder: (_) => const [
+                                    PopupMenuItem(
+                                      value: 'playlist',
+                                      child: Text('Add to Playlist'),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'rename',
+                                      child: Text('Rename'),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'ignore',
+                                      child: Text('Not a song'),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'delete',
+                                      child: Text(
+                                        'Delete',
+                                        style: TextStyle(color: JollyColors.danger),
+                                      ),
                                     ),
                                   ],
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                formatDuration(t.durationMs),
-                                style: const TextStyle(
-                                  color: JollyColors.textSecondary,
-                                  fontSize: 12.5,
-                                ),
-                              ),
-                              PopupMenuButton<String>(
-                                color: JollyColors.surfaceElevated,
-                                icon: const Icon(
-                                  Icons.more_vert_rounded,
-                                  color: JollyColors.textSecondary,
-                                ),
-                                onSelected: (val) async {
-                                  if (val == 'playlist') {
-                                    await _showAddToPlaylistDialog(t);
-                                  } else if (val == 'ignore') {
-                                    await widget.controller.ignoreTrack(t);
-                                  }
-                                },
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(
-                                    value: 'playlist',
-                                    child: Text('Add to Playlist'),
-                                  ),
-                                  PopupMenuItem(
-                                    value: 'ignore',
-                                    child: Text('Not a song'),
-                                  ),
-                                ],
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       );

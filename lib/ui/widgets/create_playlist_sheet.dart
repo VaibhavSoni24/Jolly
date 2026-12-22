@@ -51,9 +51,44 @@ class _CreatePlaylistSheetState extends State<CreatePlaylistSheet> {
     }
   }
 
+  void _showValidationPopup(String msg) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: JollyColors.surfaceElevated,
+        title: const Text('Wait a second'),
+        content: Text(msg, style: const TextStyle(color: JollyColors.textSecondary)),
+        actions: [
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: JollyColors.lime,
+              foregroundColor: JollyColors.bg,
+            ),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _save() async {
     final name = _nameCtrl.text.trim();
-    if (name.isEmpty) return;
+    if (name.isEmpty) {
+      _showValidationPopup('Please give your playlist a name.');
+      return;
+    }
+    if (widget.controller.playlistNameExists(
+      name,
+      excludePlaylistId: widget.existingPlaylist?.id,
+    )) {
+      _showValidationPopup('A playlist named "$name" already exists.');
+      return;
+    }
+    if (_selectedIds.isEmpty) {
+      _showValidationPopup('Please select at least 1 song to create a playlist.');
+      return;
+    }
     setState(() => _saving = true);
 
     if (widget.existingPlaylist == null) {

@@ -14,22 +14,32 @@ class JollyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   int _currentIndex = 0;
   bool _shuffle = false;
   JollyRepeatMode _repeatMode = JollyRepeatMode.off;
+  void Function()? onTrackChanged;
 
   AudioPlayer get player => _player;
   List<TrackRecord> get tracks => _tracks;
-  TrackRecord? get currentTrack =>
-      (_currentIndex >= 0 && _currentIndex < _tracks.length)
-          ? _tracks[_currentIndex]
-          : null;
+  TrackRecord? get currentTrack {
+    final seqState = _player.sequenceState;
+    if (seqState != null && seqState.currentSource != null) {
+      final tag = seqState.currentSource!.tag;
+      if (tag is TrackRecord) return tag;
+    }
+    return (_currentIndex >= 0 && _currentIndex < _tracks.length)
+        ? _tracks[_currentIndex]
+        : null;
+  }
   bool get shuffleEnabled => _shuffle;
   JollyRepeatMode get repeatMode => _repeatMode;
 
   void _init() {
     _player.playbackEventStream.map(_transformEvent).pipe(playbackState);
-    _player.currentIndexStream.listen((idx) {
-      if (idx != null && idx >= 0 && idx < _tracks.length) {
-        _currentIndex = idx;
-        mediaItem.add(_toMediaItem(_tracks[idx]));
+    _player.sequenceStateStream.listen((seqState) {
+      final tag = seqState?.currentSource?.tag;
+      if (tag is TrackRecord) {
+        final idx = _tracks.indexWhere((t) => t.path == tag.path);
+        if (idx >= 0) _currentIndex = idx;
+        mediaItem.add(_toMediaItem(tag));
+        onTrackChanged?.call();
       }
     });
   }
@@ -55,7 +65,7 @@ class JollyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     mediaItem.add(items[_currentIndex]);
 
     final source = ConcatenatingAudioSource(
-      children: _tracks.map((t) => AudioSource.file(t.path)).toList(),
+      children: _tracks.map((t) => AudioSource.file(t.path, tag: t)).toList(),
     );
     await _player.setAudioSource(source, initialIndex: _currentIndex);
     await _player.setShuffleModeEnabled(_shuffle);

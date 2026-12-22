@@ -53,6 +53,76 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
     await _loadTracks();
   }
 
+  Future<void> _showRenameDialog(TrackRecord track) async {
+    final ctrl = TextEditingController(text: track.title);
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: JollyColors.surface,
+        title: const Text('Rename song'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: const TextStyle(color: JollyColors.textPrimary),
+          decoration: const InputDecoration(
+            hintText: 'Song title',
+            hintStyle: TextStyle(color: JollyColors.textMuted),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: JollyColors.lime,
+              foregroundColor: JollyColors.bg,
+            ),
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (newName != null && newName.isNotEmpty) {
+      await widget.controller.renameTrack(track, newName);
+      await _loadTracks();
+    }
+  }
+
+  Future<void> _showDeleteDialog(TrackRecord track) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: JollyColors.surface,
+        title: const Text('Delete song?'),
+        content: Text(
+          'This will permanently delete "${track.title}" from your device storage.',
+          style: const TextStyle(color: JollyColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: JollyColors.danger,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await widget.controller.deleteTrack(track);
+      await _loadTracks();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -172,7 +242,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                   ],
                 ),
               ),
-              // Action row
+              // Action row (clean: Play button + Search)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
                 child: Row(
@@ -192,15 +262,6 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                           size: 28,
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 14),
-                    IconButton(
-                      icon: const Icon(Icons.shuffle_rounded, color: JollyColors.lime),
-                      onPressed: () => widget.controller.playPlaylist(pl, shuffle: true),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.edit_note_rounded, color: JollyColors.textSecondary),
-                      onPressed: _openEditModal,
                     ),
                     const Spacer(),
                     IconButton(
@@ -241,67 +302,87 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                       )
                     : ListView.builder(
                         padding: const EdgeInsets.fromLTRB(16, 4, 12, 120),
+                        itemExtent: 68,
+                        cacheExtent: 600,
                         itemCount: filtered.length,
                         itemBuilder: (context, index) {
                           final t = filtered[index];
-                          return ListTile(
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            leading: TrackArtwork(artPath: t.artPath, size: 46),
-                            title: Text(
-                              t.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: JollyColors.textPrimary,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14.5,
+                          return RepaintBoundary(
+                            child: ListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              leading: TrackArtwork(artPath: t.artPath, size: 46),
+                              title: Text(
+                                t.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: JollyColors.textPrimary,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14.5,
+                                ),
                               ),
-                            ),
-                            subtitle: Text(
-                              '${t.artist} • ${t.format}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: JollyColors.textSecondary,
-                                fontSize: 12,
+                              subtitle: Text(
+                                '${t.artist} • ${t.format}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: JollyColors.textSecondary,
+                                  fontSize: 12,
+                                ),
                               ),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  formatDuration(t.durationMs),
-                                  style: const TextStyle(
-                                    color: JollyColors.textSecondary,
-                                    fontSize: 12,
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    formatDuration(t.durationMs),
+                                    style: const TextStyle(
+                                      color: JollyColors.textSecondary,
+                                      fontSize: 12,
+                                    ),
                                   ),
-                                ),
-                                PopupMenuButton<String>(
-                                  color: JollyColors.surfaceElevated,
-                                  onSelected: (val) async {
-                                    if (val == 'remove') {
-                                      await widget.controller
-                                          .removeTrackFromPlaylist(pl.id, t.id);
-                                      await _loadTracks();
-                                    } else if (val == 'ignore') {
-                                      await widget.controller.ignoreTrack(t);
-                                      await _loadTracks();
-                                    }
-                                  },
-                                  itemBuilder: (_) => const [
-                                    PopupMenuItem(
-                                      value: 'remove',
-                                      child: Text('Remove from playlist'),
-                                    ),
-                                    PopupMenuItem(
-                                      value: 'ignore',
-                                      child: Text('Not a song'),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                                  PopupMenuButton<String>(
+                                    color: JollyColors.surfaceElevated,
+                                    onSelected: (val) async {
+                                      if (val == 'rename') {
+                                        await _showRenameDialog(t);
+                                      } else if (val == 'remove') {
+                                        await widget.controller
+                                            .removeTrackFromPlaylist(pl.id, t.id);
+                                        await _loadTracks();
+                                      } else if (val == 'ignore') {
+                                        await widget.controller.ignoreTrack(t);
+                                        await _loadTracks();
+                                      } else if (val == 'delete') {
+                                        await _showDeleteDialog(t);
+                                      }
+                                    },
+                                    itemBuilder: (_) => const [
+                                      PopupMenuItem(
+                                        value: 'rename',
+                                        child: Text('Rename'),
+                                      ),
+                                      PopupMenuItem(
+                                        value: 'remove',
+                                        child: Text('Remove from playlist'),
+                                      ),
+                                      PopupMenuItem(
+                                        value: 'ignore',
+                                        child: Text('Not a song'),
+                                      ),
+                                      PopupMenuItem(
+                                        value: 'delete',
+                                        child: Text(
+                                          'Delete',
+                                          style: TextStyle(color: JollyColors.danger),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              onTap: () => widget.controller.playTrack(t, queue: filtered),
                             ),
-                            onTap: () => widget.controller.playTrack(t, queue: filtered),
                           );
                         },
                       ),

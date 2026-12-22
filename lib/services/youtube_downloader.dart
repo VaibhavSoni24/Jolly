@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -99,8 +100,6 @@ class MusicFirewall {
     'ft.',
   ];
 
-  /// Pure deterministic music-only metadata firewall.
-  /// No duration cap (long loops/mixes are allowed).
   static MusicFirewallResult evaluate({
     required String title,
     required String author,
@@ -117,7 +116,7 @@ class MusicFirewall {
       if (titleLower.contains(bad) || kwLower.contains(bad)) {
         return MusicFirewallResult(
           allowed: false,
-          reason: 'Blocked non-music content ("$bad")',
+          reason: 'This looks like non-music content ("$bad"), so I skipped it.',
         );
       }
     }
@@ -135,21 +134,19 @@ class MusicFirewall {
 
     for (final good in _musicKeywords) {
       if (combined.contains(good) || descLower.contains(good)) {
-        return MusicFirewallResult(
+        return const MusicFirewallResult(
           allowed: true,
-          reason: 'Matched music signal ("$good")',
+          reason: 'Matched music signal',
         );
       }
     }
 
-    // If neither explicitly blocked nor explicitly tagged, check description length/structure
-    // Reject obvious speech/vlog descriptions, otherwise allow music-intent queries.
     if (descLower.contains('subscribe to my vlog') ||
         descLower.contains('gameplay') ||
         descLower.contains('twitch.tv')) {
       return const MusicFirewallResult(
         allowed: false,
-        reason: 'Blocked non-music channel metadata',
+        reason: 'This channel appears to be non-music content.',
       );
     }
 
@@ -163,62 +160,195 @@ class MusicFirewall {
 class YouTubeDownloaderService {
   final YoutubeExplode _yt = YoutubeExplode();
 
+  static String? extractVideoId(String url) {
+    final parsed = VideoId.parseVideoId(url);
+    return parsed;
+  }
+
   Future<YouTubeCandidate?> resolveUrl(String url) async {
-    final video = await _yt.videos.get(url);
-    final check = MusicFirewall.evaluate(
-      title: video.title,
-      author: video.author,
-      description: video.description,
-      keywords: video.keywords,
-    );
-    if (!check.allowed) {
-      throw Exception(check.reason);
+    final videoId = extractVideoId(url);
+    if (videoId == null) {
+      throw Exception("That doesn't look like a valid YouTube link.");
     }
-    return YouTubeCandidate(
-      videoId: video.id.value,
-      title: video.title,
-      author: video.author.replaceAll(' - Topic', '').trim(),
-      durationMs: (video.duration?.inMilliseconds ?? 0),
-      thumbnailUrl: video.thumbnails.highResUrl,
-      url: video.url,
+
+    // 1) Try InnerTube ANDROID_VR player endpoint first (bypasses web scraping rate-limits)
+    try {
+      final meta = await _fetchInnerTubeMeta(videoId);
+      if (meta != null) {
+        final check = MusicFirewall.evaluate(
+          title: meta.title,
+          author: meta.author,
+          description: meta.description,
+        );
+        if (!check.allowed) {
+          throw Exception(check.reason);
+        }
+        return YouTubeCandidate(
+          videoId: videoId,
+          title: meta.title,
+          author: meta.author.replaceAll(' - Topic', '').trim(),
+          durationMs: meta.durationMs,
+          thumbnailUrl: 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+          url: 'https://www.youtube.com/watch?v=$videoId',
+        );
+      }
+    } catch (e) {
+      if (e.toString().contains('non-music') || e.toString().contains('skipped')) {
+        rethrow;
+      }
+    }
+
+    // 2) Fallback to youtube_explode_dart metadata
+    try {
+      final video = await _yt.videos.get(videoId);
+      final check = MusicFirewall.evaluate(
+        title: video.title,
+        author: video.author,
+        description: video.description,
+        keywords: video.keywords,
+      );
+      if (!check.allowed) {
+        throw Exception(check.reason);
+      }
+      return YouTubeCandidate(
+        videoId: video.id.value,
+        title: video.title,
+        author: video.author.replaceAll(' - Topic', '').trim(),
+        durationMs: video.duration?.inMilliseconds ?? 0,
+        thumbnailUrl: video.thumbnails.highResUrl,
+        url: video.url,
+      );
+    } catch (e) {
+      if (e.toString().contains('non-music') || e.toString().contains('skipped')) {
+        rethrow;
+      }
+      // 3) Final oEmbed fallback so title/author still resolve cleanly
+      final oembed = await _fetchOEmbed(videoId);
+      if (oembed != null) {
+        final check = MusicFirewall.evaluate(
+          title: oembed.title,
+          author: oembed.author,
+          description: '',
+        );
+        if (!check.allowed) throw Exception(check.reason);
+        return YouTubeCandidate(
+          videoId: videoId,
+          title: oembed.title,
+          author: oembed.author.replaceAll(' - Topic', '').trim(),
+          durationMs: 0,
+          thumbnailUrl: 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+          url: 'https://www.youtube.com/watch?v=$videoId',
+        );
+      }
+      throw Exception('YouTube is temporarily busy. Please try again in a moment.');
+    }
+  }
+
+  Future<_VideoMeta?> _fetchInnerTubeMeta(String videoId) async {
+    final resp = await http.post(
+      Uri.parse('https://www.youtube.com/youtubei/v1/player?prettyPrint=false'),
+      headers: const {
+        'Content-Type': 'application/json',
+        'User-Agent': 'com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12) gzip',
+      },
+      body: jsonEncode({
+        'videoId': videoId,
+        'context': {
+          'client': {
+            'clientName': 'ANDROID_VR',
+            'clientVersion': '1.56.21',
+            'androidSdkVersion': 32,
+            'hl': 'en',
+            'gl': 'US',
+          },
+        },
+      }),
+    ).timeout(const Duration(seconds: 8));
+
+    if (resp.statusCode != 200) return null;
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final details = data['videoDetails'] as Map<String, dynamic>?;
+    if (details == null) return null;
+
+    final title = details['title'] as String? ?? '';
+    if (title.isEmpty) return null;
+    final author = details['author'] as String? ?? 'YouTube Music';
+    final lenSec = int.tryParse(details['lengthSeconds']?.toString() ?? '0') ?? 0;
+    final desc = details['shortDescription'] as String? ?? '';
+    return _VideoMeta(
+      title: title,
+      author: author,
+      durationMs: lenSec * 1000,
+      description: desc,
     );
   }
 
-  Future<YouTubeCandidate?> searchMusic(String query) async {
-    final results = await _yt.search.search('$query audio');
-    for (final v in results.take(8)) {
-      final check = MusicFirewall.evaluate(
-        title: v.title,
-        author: v.author,
-        description: v.description,
-        keywords: v.keywords,
+  Future<_VideoMeta?> _fetchOEmbed(String videoId) async {
+    try {
+      final resp = await http
+          .get(Uri.parse(
+              'https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=$videoId&format=json'))
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode != 200) return null;
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      return _VideoMeta(
+        title: data['title'] as String? ?? 'Unknown Track',
+        author: data['author_name'] as String? ?? 'YouTube Music',
+        durationMs: 0,
+        description: '',
       );
-      if (check.allowed) {
-        return YouTubeCandidate(
-          videoId: v.id.value,
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<YouTubeCandidate?> searchMusic(String query) async {
+    try {
+      final results = await _yt.search.search('$query audio');
+      for (final v in results.take(8)) {
+        final check = MusicFirewall.evaluate(
           title: v.title,
-          author: v.author.replaceAll(' - Topic', '').trim(),
-          durationMs: (v.duration?.inMilliseconds ?? 0),
-          thumbnailUrl: v.thumbnails.highResUrl,
-          url: v.url,
+          author: v.author,
+          description: v.description,
+          keywords: v.keywords,
         );
+        if (check.allowed) {
+          return YouTubeCandidate(
+            videoId: v.id.value,
+            title: v.title,
+            author: v.author.replaceAll(' - Topic', '').trim(),
+            durationMs: v.duration?.inMilliseconds ?? 0,
+            thumbnailUrl: v.thumbnails.highResUrl,
+            url: v.url,
+          );
+        }
       }
+    } catch (_) {
+      throw Exception('Could not reach YouTube search right now. Please try again.');
     }
     return null;
   }
 
   Future<DownloadedTrackInfo> downloadAudio(YouTubeCandidate candidate) async {
-    final manifest = await _yt.videos.streamsClient.getManifest(candidate.videoId);
+    // Use Android VR & iOS clients first so downloads avoid web rate-limiting
+    final manifest = await _yt.videos.streamsClient.getManifest(
+      candidate.videoId,
+      ytClients: [
+        YoutubeApiClient.androidVr,
+        YoutubeApiClient.ios,
+        YoutubeApiClient.tv,
+      ],
+    );
     final audioStreams = manifest.audioOnly.toList()
       ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
 
     if (audioStreams.isEmpty) {
-      throw Exception('No audio streams available for "${candidate.title}"');
+      throw Exception('No audio stream is available for "${candidate.title}".');
     }
 
-    // Prefer .m4a (mp4a/aac) first; fall back to .mp3 or best available audio stream
-    AudioOnlyStreamInfo chosen = audioStreams.firstWhere(
-      (s) => s.container.name.toLowerCase() == 'mp4' ||
+    final chosen = audioStreams.firstWhere(
+      (s) =>
+          s.container.name.toLowerCase() == 'mp4' ||
           s.container.name.toLowerCase() == 'm4a',
       orElse: () => audioStreams.firstWhere(
         (s) => s.container.name.toLowerCase() == 'mp3',
@@ -245,7 +375,6 @@ class YouTubeDownloaderService {
     await sink.flush();
     await sink.close();
 
-    // Save thumbnail as cover art
     String? artPath;
     try {
       final resp = await http.get(Uri.parse(candidate.thumbnailUrl));
@@ -272,16 +401,15 @@ class YouTubeDownloaderService {
   }
 
   Future<Directory> _resolveJollyMusicDir() async {
-    Directory dir;
     if (Platform.isAndroid) {
-      dir = Directory('/storage/emulated/0/Music/Jolly/Music');
+      final dir = Directory('/storage/emulated/0/Music/Jolly/Music');
       try {
         if (!await dir.exists()) await dir.create(recursive: true);
         return dir;
       } catch (_) {}
     }
     final docs = await getApplicationDocumentsDirectory();
-    dir = Directory(p.join(docs.path, 'Jolly', 'Music'));
+    final dir = Directory(p.join(docs.path, 'Jolly', 'Music'));
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
@@ -289,4 +417,18 @@ class YouTubeDownloaderService {
   void dispose() {
     _yt.close();
   }
+}
+
+class _VideoMeta {
+  const _VideoMeta({
+    required this.title,
+    required this.author,
+    required this.durationMs,
+    required this.description,
+  });
+
+  final String title;
+  final String author;
+  final int durationMs;
+  final String description;
 }

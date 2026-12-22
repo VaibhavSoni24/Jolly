@@ -15,5 +15,5 @@ strsim = "0.11.1"
 whisper-rs = { version = "0.13.1", optional = true }
 
 [features]
-default = ["whisper"]
+default = []
 whisper = ["dep:whisper-rs"]

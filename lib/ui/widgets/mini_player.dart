@@ -140,30 +140,77 @@ class MiniPlayer extends StatelessWidget {
   }
 }
 
-class _WaveformIcon extends StatelessWidget {
+class _WaveformIcon extends StatefulWidget {
   const _WaveformIcon({required this.active});
 
   final bool active;
 
   @override
+  State<_WaveformIcon> createState() => _WaveformIconState();
+}
+
+class _WaveformIconState extends State<_WaveformIcon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 560),
+    );
+    if (widget.active) _ctrl.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _WaveformIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !_ctrl.isAnimating) {
+      _ctrl.repeat(reverse: true);
+    } else if (!widget.active && _ctrl.isAnimating) {
+      _ctrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final heights = active ? const [8.0, 15.0, 11.0, 17.0, 9.0] : const [6.0, 6.0, 6.0, 6.0, 6.0];
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: heights
-          .map(
-            (h) => AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              margin: const EdgeInsets.symmetric(horizontal: 1),
-              width: 2.5,
-              height: h,
-              decoration: BoxDecoration(
-                color: active ? JollyColors.lime : JollyColors.textMuted,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          )
-          .toList(),
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) {
+        final t = widget.active ? _ctrl.value : 0.0;
+        final bars = widget.active
+            ? [
+                6.0 + 10.0 * t,
+                16.0 - 9.0 * t,
+                8.0 + 11.0 * (1.0 - t),
+                17.0 - 10.0 * t,
+                7.0 + 8.0 * t,
+              ]
+            : const [5.0, 5.0, 5.0, 5.0, 5.0];
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: bars
+              .map(
+                (h) => Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 1),
+                  width: 2.5,
+                  height: h,
+                  decoration: BoxDecoration(
+                    color: widget.active ? JollyColors.lime : JollyColors.textMuted,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              )
+              .toList(),
+        );
+      },
     );
   }
 }

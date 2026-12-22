@@ -31,6 +31,14 @@ Future<void> ignoreTrack(
 Future<void> restoreTrack({required String trackPath}) =>
     RustLib.instance.api.crateApiRestoreTrack(trackPath: trackPath);
 
+Future<void> renameTrack(
+        {required String trackPath, required String newTitle}) =>
+    RustLib.instance.api
+        .crateApiRenameTrack(trackPath: trackPath, newTitle: newTitle);
+
+Future<void> deleteTrack({required String trackPath}) =>
+    RustLib.instance.api.crateApiDeleteTrack(trackPath: trackPath);
+
 Future<List<TrackRecord>> getIgnoredTracks() =>
     RustLib.instance.api.crateApiGetIgnoredTracks();
 

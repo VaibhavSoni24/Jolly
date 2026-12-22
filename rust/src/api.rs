@@ -28,6 +28,14 @@ pub fn restore_track(track_path: String) -> Result<(), String> {
     db::restore_track(&track_path)
 }
 
+pub fn rename_track(track_path: String, new_title: String) -> Result<(), String> {
+    db::rename_track(&track_path, &new_title)
+}
+
+pub fn delete_track(track_path: String) -> Result<(), String> {
+    db::delete_track(&track_path)
+}
+
 pub fn get_ignored_tracks() -> Result<Vec<TrackRecord>, String> {
     db::get_ignored_tracks()
 }
