@@ -23,16 +23,39 @@ class MainActivity : AudioServiceActivity() {
     private val serviceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val sink = eventSink ?: return
-            if (intent?.action == JollyForegroundService.BROADCAST_TASK_REMOVED) {
-                sink.success(mapOf("type" to "taskRemoved"))
+            when (intent?.action) {
+                JollyForegroundService.BROADCAST_WAKE_WORD -> {
+                    sink.success(mapOf("type" to "wakeWord"))
+                    runOnUiThread {
+                        speechService?.startListening()
+                    }
+                }
+                JollyForegroundService.BROADCAST_ENROLL_RESULT -> {
+                    val ok = intent.getBooleanExtra(JollyForegroundService.EXTRA_SUCCESS, false)
+                    sink.success(mapOf("type" to "enrollResult", "success" to ok))
+                }
+                JollyForegroundService.BROADCAST_TASK_REMOVED -> {
+                    sink.success(mapOf("type" to "taskRemoved"))
+                }
             }
         }
+    }
+
+    private fun resumeWakeListener() {
+        val i = Intent(this, JollyForegroundService::class.java).apply {
+            action = JollyForegroundService.ACTION_RESUME_WAKE
+        }
+        startService(i)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         extractShareIntent(intent)
-        val filter = IntentFilter(JollyForegroundService.BROADCAST_TASK_REMOVED)
+        val filter = IntentFilter().apply {
+            addAction(JollyForegroundService.BROADCAST_WAKE_WORD)
+            addAction(JollyForegroundService.BROADCAST_ENROLL_RESULT)
+            addAction(JollyForegroundService.BROADCAST_TASK_REMOVED)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(serviceReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -45,11 +68,13 @@ class MainActivity : AudioServiceActivity() {
             onResult = { text ->
                 runOnUiThread {
                     eventSink?.success(mapOf("type" to "speechResult", "text" to text))
+                    resumeWakeListener()
                 }
             },
             onNoSpeech = {
                 runOnUiThread {
                     eventSink?.success(mapOf("type" to "noSpeech"))
+                    resumeWakeListener()
                 }
             },
             onAudioLevel = { level ->
@@ -118,10 +143,24 @@ class MainActivity : AudioServiceActivity() {
                         result.success(true)
                     }
                     "captureCommand" -> {
+                        val pauseIntent = Intent(this, JollyForegroundService::class.java).apply {
+                            action = JollyForegroundService.ACTION_PAUSE_WAKE
+                        }
+                        startService(pauseIntent)
                         runOnUiThread {
                             speechService?.startListening()
                         }
                         result.success(true)
+                    }
+                    "enrollWakeWord" -> {
+                        val i = Intent(this, JollyForegroundService::class.java).apply {
+                            action = JollyForegroundService.ACTION_ENROLL_WAKE
+                        }
+                        startService(i)
+                        result.success(true)
+                    }
+                    "isWakeWordCalibrated" -> {
+                        result.success(OpenWakeWordEngine.isEnrolled(applicationContext))
                     }
                     "scanMediaStore" -> {
                         Thread {

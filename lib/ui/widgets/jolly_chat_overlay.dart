@@ -97,11 +97,22 @@ class _JollyChatOverlayState extends State<JollyChatOverlay> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        IconButton(
-                          tooltip: 'Paste YouTube URL',
-                          icon: const Icon(Icons.link_rounded,
-                              color: JollyColors.textSecondary),
-                          onPressed: _promptYoutubeUrl,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'Paste YouTube URL',
+                              icon: const Icon(Icons.link_rounded,
+                                  color: JollyColors.textSecondary),
+                              onPressed: _promptYoutubeUrl,
+                            ),
+                            IconButton(
+                              tooltip: 'Calibrate "Hey Jolly"',
+                              icon: const Icon(Icons.graphic_eq_rounded,
+                                  color: JollyColors.lime),
+                              onPressed: widget.controller.calibrateHeyJolly,
+                            ),
+                          ],
                         ),
                         GestureDetector(
                           onTap: () {

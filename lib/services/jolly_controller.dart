@@ -92,6 +92,13 @@ class JollyController extends ChangeNotifier {
     final shared = await NativeBridge.consumeInitialShare();
     if (shared != null && shared.trim().isNotEmpty) {
       await handleSharedOrPastedUrl(shared.trim());
+    } else if (!await NativeBridge.isWakeWordCalibrated()) {
+      Future<void>.delayed(const Duration(milliseconds: 650), () {
+        if (!isChatOpen) {
+          onRequestOpenChat?.call();
+          calibrateHeyJolly();
+        }
+      });
     }
   }
 
@@ -101,6 +108,21 @@ class JollyController extends ChangeNotifier {
       case 'audioLevel':
         final lvl = (event['level'] as num?)?.toDouble() ?? 0.0;
         audioLevelNotifier.value = lvl;
+        break;
+      case 'wakeWord':
+        jollyState = JollyState.listening;
+        notifyListeners();
+        break;
+      case 'enrollResult':
+        final ok = event['success'] as bool? ?? false;
+        if (ok) {
+          await _reply('Got it! I learned your "Hey Jolly" voice.');
+        } else {
+          await _reply(
+            'I did not hear "Hey Jolly" clearly. Tap the wave icon to try again.',
+            isError: true,
+          );
+        }
         break;
       case 'speechResult':
         final text = (event['text'] as String?)?.trim() ?? '';
@@ -303,6 +325,19 @@ class JollyController extends ChangeNotifier {
     await NativeBridge.captureCommand();
   }
 
+  Future<void> calibrateHeyJolly() async {
+    if (jollyState == JollyState.listening) return;
+    jollyState = JollyState.listening;
+    chatMessages.add(
+      const ChatMessage(
+        text: 'Say "Hey Jolly" now to calibrate...',
+        isUser: false,
+      ),
+    );
+    notifyListeners();
+    await NativeBridge.enrollWakeWord();
+  }
+
   Future<void> handleSharedOrPastedUrl(String url) async {
     onRequestOpenChat?.call();
     openChat();
@@ -411,61 +446,61 @@ class JollyController extends ChangeNotifier {
         await handleSharedOrPastedUrl(intent.query);
         break;
       case JollyIntentKind.pause:
-        await audioHandler.pause();
+        unawaited(audioHandler.pause());
         await _reply('Paused playback.');
         break;
       case JollyIntentKind.resume:
-        await audioHandler.play();
+        unawaited(audioHandler.play());
         await _reply('Resumed playback.');
         break;
       case JollyIntentKind.playPause:
         if (audioHandler.player.playing) {
-          await audioHandler.pause();
+          unawaited(audioHandler.pause());
           await _reply('Paused playback.');
         } else {
-          await audioHandler.play();
+          unawaited(audioHandler.play());
           await _reply('Resumed playback.');
         }
         break;
       case JollyIntentKind.next:
-        await audioHandler.skipToNext();
+        unawaited(audioHandler.skipToNext());
         await _reply('Skipped to next track.');
         break;
       case JollyIntentKind.previous:
-        await audioHandler.skipToPrevious();
+        unawaited(audioHandler.skipToPrevious());
         await _reply('Playing previous track.');
         break;
       case JollyIntentKind.shuffleOn:
-        await audioHandler.setShuffle(true);
+        unawaited(audioHandler.setShuffle(true));
         await _reply('Shuffle turned on.');
         break;
       case JollyIntentKind.shuffleOff:
-        await audioHandler.setShuffle(false);
+        unawaited(audioHandler.setShuffle(false));
         await _reply('Shuffle turned off.');
         break;
       case JollyIntentKind.repeatOff:
-        await audioHandler.setRepeat(JollyRepeatMode.off);
+        unawaited(audioHandler.setRepeat(JollyRepeatMode.off));
         await _reply('Repeat turned off.');
         break;
       case JollyIntentKind.repeatAll:
-        await audioHandler.setRepeat(JollyRepeatMode.all);
+        unawaited(audioHandler.setRepeat(JollyRepeatMode.all));
         await _reply('Repeat all enabled.');
         break;
       case JollyIntentKind.repeatOne:
-        await audioHandler.setRepeat(JollyRepeatMode.one);
+        unawaited(audioHandler.setRepeat(JollyRepeatMode.one));
         await _reply('Repeating current track.');
         break;
       case JollyIntentKind.volumeUp:
-        await audioHandler.setVolume(audioHandler.volume + 0.15);
+        unawaited(audioHandler.setVolume(audioHandler.volume + 0.15));
         await _reply('Volume increased.');
         break;
       case JollyIntentKind.volumeDown:
-        await audioHandler.setVolume(audioHandler.volume - 0.15);
+        unawaited(audioHandler.setVolume(audioHandler.volume - 0.15));
         await _reply('Volume decreased.');
         break;
       case JollyIntentKind.volumeSet:
         final pct = intent.volumePercent ?? 50;
-        await audioHandler.setVolume(pct / 100.0);
+        unawaited(audioHandler.setVolume(pct / 100.0));
         await _reply('Volume set to $pct%.');
         break;
       case JollyIntentKind.ignoreTrack:
@@ -498,7 +533,7 @@ class JollyController extends ChangeNotifier {
       case JollyIntentKind.playPlaylist:
         final matches = await rust_api.searchPlaylists(query: intent.query, limit: 1);
         if (matches.isNotEmpty) {
-          await playPlaylist(matches.first);
+          unawaited(playPlaylist(matches.first));
           await _reply('Playing playlist ${matches.first.name}.',
               highlighted: matches.first.name);
         } else {
@@ -509,7 +544,7 @@ class JollyController extends ChangeNotifier {
         final matches = await rust_api.searchTracks(query: intent.query, limit: 1);
         if (matches.isNotEmpty) {
           final track = matches.first;
-          await playTrack(track);
+          unawaited(playTrack(track));
           await _reply(
             'Playing ${track.title} from your local library',
             highlighted: track.title,

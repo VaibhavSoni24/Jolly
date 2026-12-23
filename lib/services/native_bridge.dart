@@ -46,6 +46,22 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  static Future<void> enrollWakeWord() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _method.invokeMethod('enrollWakeWord');
+    } catch (_) {}
+  }
+
+  static Future<bool> isWakeWordCalibrated() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      return await _method.invokeMethod<bool>('isWakeWordCalibrated') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<Map<String, dynamic>> downloadYoutubeAudio({
     required String url,
     required String outputDir,

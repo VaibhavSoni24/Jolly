@@ -33,5 +33,6 @@ flutter:
   uses-material-design: true
   assets:
     - logo.jpg
+    - assets/models/
   shaders:
     - shaders/jolly_orb.frag
