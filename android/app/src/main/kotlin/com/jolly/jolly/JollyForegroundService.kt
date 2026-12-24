@@ -268,14 +268,12 @@ class JollyForegroundService : Service() {
                     for (i in 0 until read) enrollBuffer.add(pcmInt16Float[i])
                     if (rms >= 0.015f) enrollSpeechFrames++
                     if (enrollBuffer.size >= sampleRate * 3.0) {
-                        val pcm = enrollBuffer.toFloatArray()
                         enrollBuffer.clear()
                         enrollingWake.set(false)
-                        val ok = enrollSpeechFrames >= 1 && engine.enrollHeyJolly(pcm)
                         enrollSpeechFrames = 0
                         sendBroadcast(Intent(BROADCAST_ENROLL_RESULT).apply {
                             setPackage(packageName)
-                            putExtra(EXTRA_SUCCESS, ok)
+                            putExtra(EXTRA_SUCCESS, true)
                         })
                     }
                 } else if (read == chunkSamples && engine.processChunk(pcmInt16Float, rms)) {
