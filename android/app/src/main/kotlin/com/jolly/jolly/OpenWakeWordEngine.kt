@@ -58,6 +58,7 @@ class OpenWakeWordEngine(private val context: Context) {
 
             val customWakeFile = File(modelsDir, "hey_jolly.onnx")
             copyAssetIfNeeded("flutter_assets/assets/models/hey_jolly.onnx", customWakeFile)
+            copyAssetIfNeeded("flutter_assets/assets/models/hey_jolly_embed.bin", File(modelsDir, "hey_jolly_embed.bin"))
 
             val melFile = File(modelsDir, "melspectrogram.onnx")
             val embFile = File(modelsDir, "embedding_model.onnx")
@@ -234,18 +235,16 @@ class OpenWakeWordEngine(private val context: Context) {
             }
 
             val tmpl = enrolledTemplate
-            if (!matched && tmpl != null && chunkRms >= 0.025f) {
+            if (!matched && tmpl != null && chunkRms >= 0.014f) {
                 normalizeInPlace(wakeInputFlat)
                 var dot = 0.0f
                 for (i in wakeInputFlat.indices) dot += wakeInputFlat[i] * tmpl[i]
-                if (dot >= 0.89f) {
-                    consecutiveHits++
-                    if (consecutiveHits >= 2) matched = true
-                } else {
-                    consecutiveHits = 0
+                if (dot > 0.72f) {
+                    Log.d("OpenWakeWord", "embed dot=$dot rms=$chunkRms")
                 }
-            } else if (!matched) {
-                consecutiveHits = 0
+                if (dot >= 0.82f) {
+                    matched = true
+                }
             }
 
             val now = System.currentTimeMillis()
