@@ -247,7 +247,7 @@ class JollyForegroundService : Service() {
 
             record.startRecording()
             val shortBuf = ShortArray(chunkSamples)
-            val floatBuf = FloatArray(chunkSamples)
+            val pcmInt16Float = FloatArray(chunkSamples)
             val enrollBuffer = ArrayList<Float>()
             var enrollSpeechFrames = 0
 
@@ -257,14 +257,15 @@ class JollyForegroundService : Service() {
 
                 var sumSq = 0.0
                 for (i in 0 until read) {
-                    val f = shortBuf[i] / 32768.0f
-                    floatBuf[i] = f
-                    sumSq += f * f
+                    val s = shortBuf[i].toFloat()
+                    pcmInt16Float[i] = s
+                    val norm = s / 32768.0f
+                    sumSq += norm * norm
                 }
                 val rms = sqrt(sumSq / read).toFloat().coerceIn(0f, 1f)
 
                 if (enrollingWake.get()) {
-                    for (i in 0 until read) enrollBuffer.add(floatBuf[i])
+                    for (i in 0 until read) enrollBuffer.add(pcmInt16Float[i])
                     if (rms >= 0.015f) enrollSpeechFrames++
                     if (enrollBuffer.size >= sampleRate * 3.0) {
                         val pcm = enrollBuffer.toFloatArray()
@@ -277,7 +278,7 @@ class JollyForegroundService : Service() {
                             putExtra(EXTRA_SUCCESS, ok)
                         })
                     }
-                } else if (read == chunkSamples && engine.processChunk(floatBuf, rms)) {
+                } else if (read == chunkSamples && engine.processChunk(pcmInt16Float, rms)) {
                     // Release mic immediately so SystemSpeechService (Android SpeechRecognizer) can take over cleanly
                     pausedByApp.set(true)
                     running.set(false)

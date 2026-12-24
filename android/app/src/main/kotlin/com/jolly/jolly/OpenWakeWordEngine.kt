@@ -23,8 +23,15 @@ class OpenWakeWordEngine(private val context: Context) {
             val modelsDir = File(context.filesDir, "models")
             val customOnnx = File(modelsDir, "hey_jolly.onnx")
             val embedBin = File(modelsDir, "hey_jolly_embed.bin")
-            return (customOnnx.exists() && customOnnx.length() > 0) ||
-                (embedBin.exists() && embedBin.length() >= 16 * 96 * 4)
+            if ((customOnnx.exists() && customOnnx.length() > 0) ||
+                (embedBin.exists() && embedBin.length() >= 16 * 96 * 4)) {
+                return true
+            }
+            return try {
+                context.assets.open("flutter_assets/assets/models/hey_jolly.onnx").use { true }
+            } catch (_: Exception) {
+                false
+            }
         }
     }
 
@@ -95,7 +102,10 @@ class OpenWakeWordEngine(private val context: Context) {
         var idx = 0
         while (idx + chunk <= samples.size) {
             var sumSq = 0.0
-            for (i in idx until idx + chunk) sumSq += samples[i] * samples[i]
+            for (i in idx until idx + chunk) {
+                val n = samples[i] / 32768.0f
+                sumSq += n * n
+            }
             val rms = sqrt(sumSq / chunk).toFloat()
             if (rms >= 0.020f) {
                 if (firstSpeech == -1) firstSpeech = idx
@@ -199,13 +209,13 @@ class OpenWakeWordEngine(private val context: Context) {
 
             var matched = false
             val wSess = wakeSession
-            if (wSess != null) {
+            if (wSess != null && chunkRms >= 0.015f) {
                 val wakeTensor = OnnxTensor.createTensor(env!!, FloatBuffer.wrap(wakeInputFlat), longArrayOf(1, 16, 96))
                 val wakeRes = wSess.run(mapOf(wSess.inputNames.first() to wakeTensor))
                 wakeTensor.close()
                 val scoreArr = extractFlatFloats(wakeRes[0].value)
                 wakeRes.close()
-                if (scoreArr.isNotEmpty() && scoreArr[0] > 0.55f) matched = true
+                if (scoreArr.isNotEmpty() && scoreArr[0] > 0.45f) matched = true
             }
 
             val tmpl = enrolledTemplate
