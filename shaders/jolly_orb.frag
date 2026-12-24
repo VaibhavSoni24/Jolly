@@ -53,7 +53,7 @@ void main() {
 
     uv.x -= uShake * 0.055;
 
-    float scaleBoost = 1.0 + uRipple * (0.03 + uAudioLevel * 0.045);
+    float scaleBoost = 1.0 + uRipple * (0.075 + uAudioLevel * 0.06);
     uv /= scaleBoost;
 
     vec3 ro = vec3(0.0, 0.0, 2.25);
@@ -75,8 +75,8 @@ void main() {
     // 100% transparent outside soft radial fade
     float distCenter = length(uv * vec2(0.92, 1.08));
     float edgeFade = smoothstep(0.47, 0.27, distCenter);
-    float halo = exp(-distCenter * 4.5) * (0.14 + uAudioLevel * 0.14) * edgeFade;
-    vec3 baseHalo = mix(vec3(0.85, 0.90, 0.94), vec3(0.64, 0.90, 0.21), uRipple * 0.30);
+    float halo = exp(-distCenter * 4.2) * (0.14 + uRipple * 0.28 + uAudioLevel * 0.16) * edgeFade;
+    vec3 baseHalo = mix(vec3(0.85, 0.90, 0.94), vec3(0.64, 0.90, 0.21), uRipple * 0.85);
     vec3 haloColor = mix(baseHalo, vec3(0.55, 0.35, 0.35), uErrorTint);
 
     if (!hit) {
@@ -125,7 +125,7 @@ void main() {
 
     vec2 dL = (eyeSpace - leftEyePos) / vec2(1.0, eyeScaleY);
     vec2 dR = (eyeSpace - rightEyePos) / vec2(1.0, eyeScaleY);
-    float rEye = 0.056;
+    float rEye = 0.056 + uRipple * 0.011;
 
     float eyeMaskL = 1.0 - smoothstep(rEye - 0.008, rEye + 0.004, length(dL));
     float eyeMaskR = 1.0 - smoothstep(rEye - 0.008, rEye + 0.004, length(dR));

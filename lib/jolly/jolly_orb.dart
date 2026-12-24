@@ -228,7 +228,8 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
     } else if (widget.state == JollyState.speaking) {
       targetSquash = (_anim.audioLevel * 0.30) * math.sin(_anim.time * 14.0);
     } else if (widget.state == JollyState.listening) {
-      targetSquash = -_anim.audioLevel * 0.16;
+      // Cute attentive perk-up + gentle listening bounce synced to voice level
+      targetSquash = -0.14 - _anim.audioLevel * 0.18 + math.sin(_anim.time * 6.5) * 0.06;
     }
 
     const stiffness = 155.0;
@@ -245,7 +246,12 @@ class _JollyOrbState extends State<JollyOrb> with SingleTickerProviderStateMixin
     _anim.tilt += _tiltVel * dt;
 
     final eyeLerp = 1.0 - math.exp(-6.0 * dt);
-    if (widget.state == JollyState.thinking) {
+    if (widget.state == JollyState.listening) {
+      // Perked-up attentive look toward the user
+      _anim.eyeX += (0.0 - _anim.eyeX) * eyeLerp;
+      _anim.eyeY += (0.032 - _anim.eyeY) * eyeLerp;
+      _anim.sleep += (0.0 - _anim.sleep) * eyeLerp;
+    } else if (widget.state == JollyState.thinking) {
       _anim.eyeX += (math.sin(_anim.time * 2.2) * 0.05 - _anim.eyeX) * eyeLerp;
       _anim.eyeY += (math.cos(_anim.time * 1.5) * 0.025 - _anim.eyeY) * eyeLerp;
       _anim.sleep += (0.0 - _anim.sleep) * eyeLerp;
@@ -332,6 +338,25 @@ class _JollyOrbPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // Expanding lime sonar rings when listening so it's unmistakable on any screen
+    if (anim.ripple > 0.08) {
+      final center = Offset(size.width / 2, size.height / 2);
+      final baseR = size.width * 0.36;
+      for (int i = 0; i < 2; i++) {
+        final phase = (anim.time * 0.9 + i * 0.5) % 1.0;
+        final radius = baseR + phase * size.width * (0.18 + anim.audioLevel * 0.08);
+        final alpha = (1.0 - phase) * 0.55 * anim.ripple;
+        canvas.drawCircle(
+          center,
+          radius,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.2
+            ..color = Color.fromRGBO(163, 230, 53, alpha),
+        );
+      }
+    }
+
     final shader = anim.shader;
     if (shader != null) {
       shader
