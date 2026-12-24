@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -30,6 +31,7 @@ class SystemSpeechService(
         }
 
         requestDucking()
+        playListeningChime()
         isListening = true
 
         recognizer?.destroy()
@@ -77,6 +79,13 @@ class SystemSpeechService(
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
         }
         sr.startListening(intent)
+    }
+
+    private fun playListeningChime() {
+        try {
+            val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75)
+            tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 140)
+        } catch (_: Exception) {}
     }
 
     private fun requestDucking() {

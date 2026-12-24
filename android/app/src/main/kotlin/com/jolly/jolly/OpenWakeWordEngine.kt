@@ -42,6 +42,7 @@ class OpenWakeWordEngine(private val context: Context) {
 
     private val melBuffer = ArrayList<FloatArray>()
     private val embBuffer = ArrayList<FloatArray>()
+    private val prevTail = FloatArray(480)
     private var enrolledTemplate: FloatArray? = null
     private var consecutiveHits = 0
     private var lastTriggerMs = 0L
@@ -165,12 +166,22 @@ class OpenWakeWordEngine(private val context: Context) {
         }
     }
 
-    private fun computeEmbeddingStep(samples: FloatArray, melBuf: ArrayList<FloatArray>): FloatArray? {
+    private fun computeEmbeddingStep(samples: FloatArray, melBuf: ArrayList<FloatArray>, tail: FloatArray? = null): FloatArray? {
         val ortEnv = env ?: return null
         val mSess = melSession ?: return null
         val eSess = embSession ?: return null
 
-        val inputTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(samples), longArrayOf(1, samples.size.toLong()))
+        val melInputSamples = if (tail != null && samples.size == 1280) {
+            val combined = FloatArray(480 + 1280)
+            System.arraycopy(tail, 0, combined, 0, 480)
+            System.arraycopy(samples, 0, combined, 480, 1280)
+            System.arraycopy(samples, 1280 - 480, tail, 0, 480)
+            combined
+        } else {
+            samples
+        }
+
+        val inputTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(melInputSamples), longArrayOf(1, melInputSamples.size.toLong()))
         val melRes = mSess.run(mapOf(mSess.inputNames.first() to inputTensor))
         inputTensor.close()
 
@@ -199,7 +210,7 @@ class OpenWakeWordEngine(private val context: Context) {
         if (wakeSession == null && enrolledTemplate == null) return false
 
         return try {
-            val embVec = computeEmbeddingStep(samples, melBuffer) ?: return false
+            val embVec = computeEmbeddingStep(samples, melBuffer, prevTail) ?: return false
             embBuffer.add(embVec)
             while (embBuffer.size > 16) embBuffer.removeAt(0)
             if (embBuffer.size < 16) return false
@@ -209,13 +220,17 @@ class OpenWakeWordEngine(private val context: Context) {
 
             var matched = false
             val wSess = wakeSession
-            if (wSess != null && chunkRms >= 0.015f) {
+            if (wSess != null && chunkRms >= 0.012f) {
                 val wakeTensor = OnnxTensor.createTensor(env!!, FloatBuffer.wrap(wakeInputFlat), longArrayOf(1, 16, 96))
                 val wakeRes = wSess.run(mapOf(wSess.inputNames.first() to wakeTensor))
                 wakeTensor.close()
                 val scoreArr = extractFlatFloats(wakeRes[0].value)
                 wakeRes.close()
-                if (scoreArr.isNotEmpty() && scoreArr[0] > 0.45f) matched = true
+                val sc = if (scoreArr.isNotEmpty()) scoreArr[0] else 0f
+                if (sc > 0.05f) {
+                    Log.d("OpenWakeWord", "hey_jolly score=$sc rms=$chunkRms")
+                }
+                if (sc > 0.30f) matched = true
             }
 
             val tmpl = enrolledTemplate
